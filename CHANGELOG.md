@@ -2,7 +2,7 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
-## Unreleased
+## v1.4 (1 Dec 2026)
 
 **Transfer checks**
 - Transfer candidates now carry the same luck-vs-form verdict as the squad (`recent.underlying_last_4`), so the "never buy a player running hot" rule can be checked on the incoming player. It was blind before: in GW13 it let Wirtz through (5 goal involvements on 2.78 xGI).
