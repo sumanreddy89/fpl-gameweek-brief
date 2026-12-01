@@ -733,6 +733,7 @@ def build_snapshot(args, src):
                          "filtered by affordability.")
     owned = set(order)
     candidates = {}
+    missing_candidate_history = []
     for pt, label in POS.items():
         pool = [e for e in elements if e["element_type"] == pt and e["id"] not in owned
                 and e["status"] == "a" and e["minutes"] >= args.min_minutes]
@@ -746,10 +747,26 @@ def build_snapshot(args, src):
                     continue
             row = player_row(e, teams, fixtures, gws, last_gw)
             row["can_replace"] = options
+            # Teammates already owned: they share every fixture, so a second one adds
+            # little cover and a lot of correlation.
+            row["same_club_in_squad"] = [by_id[pid]["web_name"] for pid in order
+                                         if by_id[pid]["team"] == e["team"]]
+            # The same luck-vs-form verdict the squad gets, so a player running hot
+            # isn't bought on returns alone.
+            try:
+                row["recent"] = recent_matches(src.get(f"element-summary/{e['id']}/"),
+                                               row["pos"], last_gw)
+            except FetchError:
+                row["recent"] = None
+                missing_candidate_history.append(row["name"])
             chosen.append(row)
             if len(chosen) == args.candidates:
                 break
         candidates[label] = chosen
+    if missing_candidate_history:
+        data_gaps.append("No recent-match data for candidates: "
+                         + ", ".join(missing_candidate_history)
+                         + ". Their luck-vs-form verdict is unknown.")
 
     if args.bank is not None:
         bank_out = args.bank
