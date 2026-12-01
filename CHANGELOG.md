@@ -2,6 +2,13 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## Unreleased
+
+**Transfer checks**
+- Transfer candidates now carry the same luck-vs-form verdict as the squad (`recent.underlying_last_4`), so the "never buy a player running hot" rule can be checked on the incoming player. It was blind before: in GW13 it let Wirtz through (5 goal involvements on 2.78 xGI).
+- Candidates list `same_club_in_squad`. The renderer's rule check flags a move that brings in a teammate of an owned player unless the brief explains why in `same_club`. GW12 and GW13 put Wirtz in twice without mentioning Barcola, already owned at the same club.
+- A candidate with no match data is a data gap and fails the form check, instead of passing silently.
+
 ## v1.3 (22 Nov 2026)
 
 **Scheduling and setup**

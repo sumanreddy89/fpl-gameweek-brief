@@ -97,8 +97,18 @@ def check_transfers(snap, brief):
         if reason not in REASONS:
             problems.append(f"{label}: no reason from the rules (red flag, poor form, clearly better).")
             continue
+        incoming = players.get(t.get("in")) or {}
+        mates = [m for m in incoming.get("same_club_in_squad") or []
+                 if m.lower() != (t.get("out") or "").strip().lower()]
+        if mates and not (t.get("same_club") or "").strip():
+            problems.append(f"{label}: {t.get('in')} shares {incoming.get('club')}'s fixtures with "
+                            f"{', '.join(mates)}, already in the squad. Say why both (same_club) "
+                            "or pick another.")
         if reason == "red flag":
             continue
+        if "recent" in incoming and incoming["recent"] is None:
+            problems.append(f"{label}: no recent-match data for {t.get('in')}, so it can't be "
+                            "checked for returns running ahead of chances.")
         verdict = lambda name: (((players.get(name) or {}).get("recent") or {}).get("underlying_last_4") or {}).get("verdict") or ""
         if verdict(t.get("in")).startswith("running hot"):
             problems.append(f"{label}: buys a player whose returns run ahead of his chances.")

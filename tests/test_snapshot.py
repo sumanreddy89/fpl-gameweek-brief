@@ -296,6 +296,29 @@ class Candidates(unittest.TestCase):
         row = s.run()["candidates"]["MID"][0]
         self.assertEqual(row["can_replace"], ["Player11"])  # the club-1 midfielder
 
+    def test_candidate_gets_form_verdict_and_owned_teammates(self):
+        """Regression for GW12-13 (26 and 30 Nov 2026): the brief twice put Wirtz in while
+        Barcola (same club) was in the squad, and Wirtz's returns were running well ahead of
+        his chances. Candidates had neither a verdict nor a teammate list, so neither rule
+        could be checked."""
+        s = Scenario()
+        s.add_candidate(50, 3, 2)  # club 2 holds Player2, Player7, Player12
+        s.summaries[50] = {"history": [
+            {"round": r, "minutes": 90, "total_points": 10, "goals_scored": 1, "assists": 1,
+             "expected_goals": "0.3", "expected_assists": "0.2"} for r in range(6, 10)]}
+        row = next(c for c in s.run("--all-prices")["candidates"]["MID"] if c["id"] == 50)
+        self.assertEqual(row["same_club_in_squad"], ["Player2", "Player7", "Player12"])
+        self.assertTrue(row["recent"]["underlying_last_4"]["verdict"].startswith("running hot"), row["recent"])
+
+    def test_missing_candidate_history_is_a_data_gap(self):
+        s = Scenario()
+        s.add_candidate(50, 3, 6)
+        out = s.run("--all-prices")
+        row = next(c for c in out["candidates"]["MID"] if c["id"] == 50)
+        self.assertIsNone(row["recent"])
+        self.assertEqual(row["same_club_in_squad"], [])
+        self.assertTrue(any("candidates" in g and "Player50" in g for g in out["data_gaps"]), out["data_gaps"])
+
     def test_ranking_rewards_later_fixtures(self):
         s = Scenario()
         s.add_candidate(50, 4, 6)

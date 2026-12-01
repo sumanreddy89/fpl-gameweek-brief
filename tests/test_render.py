@@ -176,6 +176,30 @@ class TransferRules(unittest.TestCase):
         s = self.snap_with("running hot: returns well above chances", "unlucky: chances are there, returns aren't")
         self.assertEqual(rb.check_transfers(s, {"transfers": [{"out": "Striker", "in": "Newboy", "reason": "red flag"}]}), [])
 
+    def test_buying_a_teammate_of_an_owned_player_needs_a_reason(self):
+        """Regression for GW12-13 (26 and 30 Nov 2026): Wirtz in, with Barcola from the same
+        club already in the squad and not mentioned."""
+        s = snap()
+        s["candidates"]["FWD"][0]["same_club_in_squad"] = ["Middle"]
+        move = {"out": "Striker", "in": "Newboy", "reason": "clearly better"}
+        problems = rb.check_transfers(s, {"transfers": [move]})
+        self.assertTrue(any("shares" in p and "Middle" in p for p in problems), problems)
+        move["same_club"] = "Different roles: Middle is the set-piece taker, Newboy the striker."
+        self.assertFalse([p for p in rb.check_transfers(s, {"transfers": [move]}) if "shares" in p])
+
+    def test_swapping_teammates_is_fine(self):
+        s = snap()
+        s["candidates"]["FWD"][0]["same_club_in_squad"] = ["Striker"]
+        problems = rb.check_transfers(s, {"transfers": [
+            {"out": "Striker", "in": "Newboy", "reason": "clearly better"}]})
+        self.assertFalse([p for p in problems if "shares" in p], problems)
+
+    def test_candidate_without_match_data_cant_pass_the_form_rule(self):
+        s = snap()
+        s["candidates"]["FWD"][0]["recent"] = None
+        problems = rb.check_transfers(s, {"transfers": [{"out": "Striker", "in": "Newboy", "reason": "clearly better"}]})
+        self.assertTrue(any("no recent-match data" in p for p in problems), problems)
+
     def test_problems_show_on_the_page(self):
         page = rb.render(snap(), {"transfers": [{"out": "Striker", "in": "Newboy"}]})
         self.assertIn("Rule check:", page)
