@@ -1,7 +1,7 @@
 {
   "_about": "Example of the decisions file the agent writes for scripts/render_brief.py. Every field is optional. Numbers such as fixtures, form, xGI, the solver's gains and the last gameweek come from the scripts' output, so don't repeat them here. Confidence is one of: strong, lean, coin flip. Each transfer names its reason from the rules in SKILL.md: red flag, poor form or clearly better. transfer_line is the one line beside the transfer (or roll) in What to do; flags[].short is the tag on the pitch, text the sentence under it. chip_line is used when the chip plan isn't shown; last_gw_line replaces the line built from the snapshot.",
-  "deadline_local": "Fri 27 Nov · 20:30 Tallinn",
-  "written_note": "Written Thu 26 Nov, 21:15 Tallinn. Squad as locked at the GW11 deadline.",
+  "deadline_local": "Fri 27 Nov · 18:30 London",
+  "written_note": "Written Thu 26 Nov, 19:15 London. Squad as locked at the GW11 deadline.",
   "roll": "Roll: you'd have 2 free transfers next week. Optional move below if you want it.",
   "roll_confidence": "lean",
   "transfers": [

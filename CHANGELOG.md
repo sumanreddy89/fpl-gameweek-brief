@@ -4,6 +4,10 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 
 ## Unreleased
 
+**Docs**
+- The README example image and `examples/brief.json` show the deadline in London time (18:30) instead of the author's local time. Only the image's heading was re-rendered; the rest is unchanged.
+- `docs/EXAMPLE-IMAGE.md`: how the example image is made, and to keep its snapshot and settings outside the repo so it can be re-rendered.
+
 **The brief page**
 - The page leads with what to do: transfer or roll, captain, vice and chip, each with a confidence and a one-line reason. Only the deadline, points and rank, bank and free transfers sit above it.
 - Flags go on the pitch as a short tag on the player, with one sentence underneath. Form shows only where returns and chances disagree, as a tag and one line.
