@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Find the transfers this gameweek that add the most projected points over the next N.
+
+Each plan is a set of transfers made now. It is scored by the best valid starting XI
+each gameweek over the horizon (no captain: that stays a judgment call), minus 4 for
+every transfer beyond the free ones. It must fit the bank (using the snapshot's
+estimated selling prices), the 15-man shape and the club limit.
+
+Projected gains run high, and a solver picks the largest, so every plan also shows an
+adjusted gain: the projected points gain times ADJUSTMENT, less any hit. ADJUSTMENT is
+what one projected point of gain has been worth in fpl_backtest.py's pair test. The
+recommendation is "roll" unless the best plan's adjusted gain is at least NOISE_FLOOR,
+and a plan with a hit also needs HIT_MARGIN more per hit.
+
+The solver proposes. SKILL.md's rules (rolling is the default, never buy a player
+running hot, same-club overlap) still decide, so each plan lists what they'd flag.
+Chips are out of scope. Standard library only; it never logs in or changes a team.
+
+    python3 fpl_solve.py --team-id 1234567
+    python3 fpl_solve.py --team-id 1234567 --lock Haaland --ignore Isak --availability "Saka=15-16:0"
+    python3 fpl_solve.py --team-id 1234567 --snapshot /tmp/snap.json   # reuse a snapshot
+"""
+
+import argparse
+import itertools
+import json
+import sys
+
+import fpl_snapshot as snap
+
+HORIZON = 5
+HIT = 4
+# From fpl_backtest.py pair_test on 2026/27: fitted after GW4-6 (0.709), checked after
+# GW7-9 (0.807 there, so this is on the cautious side). Re-run the backtest to update.
+ADJUSTMENT = 0.71
+# Proposed from the same test, not yet fixed (see the README):
+NOISE_FLOOR = 3.0  # adjusted points: below this the preferred player scored more only 53-62% of the time
+HIT_MARGIN = 4.0  # adjusted points beyond each hit: there a hit paid for itself about 65-73% of the time
+POOL = 30  # incoming players considered per position, by projected points
+BEAM = 60  # plans of k transfers extended to k+1
+FORMATION = {"GK": (1, 1), "DEF": (3, 5), "MID": (2, 5), "FWD": (1, 3)}
+
+
+def formation_limits(boot):
+    """(min, max) starters per position, from FPL's settings where it gives them."""
+    out = dict(FORMATION)
+    for t in boot.get("element_types", []):
+        pos = snap.POS.get(t.get("id"))
+        if pos and t.get("squad_min_play") is not None and t.get("squad_max_play") is not None:
+            out[pos] = (t["squad_min_play"], t["squad_max_play"])
+    return out
+
+
+def xi_points(points_by_pos, limits, starters=11):
+    """Points of the best valid XI from one gameweek's points per position. Each position's
+    minimum is filled with its best players, then the best of the rest up to each maximum:
+    with these limits that greedy choice is the best possible XI."""
+    total, rest, forced = 0.0, [], 0
+    for pos, values in points_by_pos.items():
+        low, high = limits[pos]
+        values = sorted(values, reverse=True)
+        total += sum(values[:low])
+        forced += min(low, len(values))
+        rest += values[low:high]
+    rest.sort(reverse=True)
+    return total + sum(rest[:starters - forced])
+
+
+class Team:
+    """The squad, its money and the projections, in tenths of £m."""
+
+    def __init__(self, squad, bank, selling, players, points, limits, club_limit):
+        self.squad, self.bank, self.selling = list(squad), bank, selling
+        self.players, self.points, self.limits, self.club_limit = players, points, limits, club_limit
+        self.weeks = len(next(iter(points.values()))) if points else 0
+        self.base = self.weekly(self.squad)
+
+    def pos(self, pid):
+        return snap.POS[self.players[pid]["element_type"]]
+
+    def weekly(self, ids):
+        """Best-XI points in each gameweek of the horizon."""
+        out = []
+        for w in range(self.weeks):
+            by_pos = {}
+            for pid in ids:
+                by_pos.setdefault(self.pos(pid), []).append(self.points[pid][w])
+            out.append(xi_points(by_pos, self.limits))
+        return out
+
+    def allowed(self, outs, ins):
+        """Do these transfers keep the shape, the budget and the club limit?"""
+        if sorted(self.pos(p) for p in outs) != sorted(self.pos(p) for p in ins):
+            return False
+        if len(set(ins)) != len(ins) or set(ins) & set(self.squad):
+            return False
+        cost = sum(self.players[p]["now_cost"] for p in ins) - sum(self.selling[p] for p in outs)
+        if cost > self.bank:
+            return False
+        clubs = {}
+        for pid in [p for p in self.squad if p not in outs] + list(ins):
+            club = self.players[pid]["team"]
+            clubs[club] = clubs.get(club, 0) + 1
+            if clubs[club] > self.club_limit:
+                return False
+        return True
+
+
+def search(team, pool, max_transfers, locked=(), must_buy=()):
+    """{(outs, ins): weekly XI points} for every allowed plan of up to max_transfers
+    transfers: all single moves and pairs from the pool, then longer plans grown from
+    the best shorter ones."""
+    sellable = [p for p in team.squad if p not in locked]
+    plans = {}
+
+    def consider(outs, ins):
+        key = (tuple(sorted(outs)), tuple(sorted(ins)))
+        if key not in plans and team.allowed(key[0], key[1]):
+            plans[key] = team.weekly([p for p in team.squad if p not in key[0]] + list(key[1]))
+
+    by_pos = {}
+    for pid in pool:
+        by_pos.setdefault(team.pos(pid), []).append(pid)
+    if max_transfers >= 1:
+        for out in sellable:
+            for pid in by_pos.get(team.pos(out), []):
+                consider((out,), (pid,))
+    if max_transfers >= 2:
+        for a, b in itertools.combinations(sellable, 2):
+            pa, pb = team.pos(a), team.pos(b)
+            ins = (itertools.combinations(by_pos.get(pa, []), 2) if pa == pb
+                   else itertools.product(by_pos.get(pa, []), by_pos.get(pb, [])))
+            for pair in ins:
+                consider((a, b), pair)
+    for k in range(3, max_transfers + 1):
+        shorter = sorted((key for key in plans if len(key[0]) == k - 1), key=lambda key: -sum(plans[key]))
+        for outs, ins in shorter[:BEAM]:
+            for out in sellable:
+                if out in outs:
+                    continue
+                for pid in by_pos.get(team.pos(out), []):
+                    if pid not in ins:
+                        consider(outs + (out,), ins + (pid,))
+    return {key: value for key, value in plans.items() if set(must_buy) <= set(key[1])}
+
+
+def score(team, outs, ins, weekly, free_transfers):
+    gain = sum(weekly) - sum(team.base)
+    hits = 0 if free_transfers is None else max(0, len(ins) - free_transfers)
+    return {"points_gain": round(gain, 1), "hits": hits,
+            "raw_gain": round(gain - HIT * hits, 1),
+            "adjusted_gain": round(ADJUSTMENT * gain - HIT * hits, 1)}
+
+
+def recommend(plans, free_transfers, cap):
+    """Index of the recommended plan in `plans` (best adjusted gain first), or None to roll,
+    and why.
+
+    A plan without a hit must reach NOISE_FLOOR. A plan with hits must also beat the best
+    plan with fewer hits that qualified (rolling counts as 0) by HIT_MARGIN for every
+    extra hit: a hit is judged on what the extra transfers add, not against rolling."""
+    best_at = {}
+    for i, plan in enumerate(plans):
+        best_at.setdefault(plan["hits"], i)
+    choice, gain, hits = None, 0.0, 0
+    for level in sorted(best_at):
+        i = best_at[level]
+        plan = plans[i]
+        if plan["adjusted_gain"] < NOISE_FLOOR:
+            continue
+        if level and plan["adjusted_gain"] - gain < HIT_MARGIN * (level - hits):
+            continue
+        choice, gain, hits = i, plan["adjusted_gain"], level
+    if choice is not None:
+        plan = plans[choice]
+        why = f"Adjusted gain {plan['adjusted_gain']} is above the noise floor of {NOISE_FLOOR}."
+        if plan["hits"]:
+            why = (f"Adjusted gain {plan['adjusted_gain']} after {plan['hits']} hit(s): the extra transfers "
+                   f"add at least {HIT_MARGIN} per hit over the best plan with fewer hits.")
+        rejected = [plans[i] for lvl, i in best_at.items() if lvl > plan["hits"]
+                    and plans[i]["adjusted_gain"] > plan["adjusted_gain"]]
+        if rejected:
+            top = max(rejected, key=lambda p: p["adjusted_gain"])
+            why += (f" A plan with {top['hits']} hit(s) scores {top['adjusted_gain']}, but that's less than "
+                    f"{HIT_MARGIN} per extra hit above this one.")
+        return choice, why
+    if free_transfers is not None and free_transfers >= cap:
+        free = [i for i, p in enumerate(plans) if not p["hits"] and p["adjusted_gain"] > 0]
+        if free:
+            return free[0], (f"{cap} transfers are banked, the most allowed, so rolling would waste one; "
+                             "this is the best plan without a hit.")
+    best = plans[0]["adjusted_gain"] if plans else None
+    return None, ("Roll: no plan's adjusted gain"
+                  + (f" (best {best})" if best is not None else "")
+                  + f" is clearly above noise (needs {NOISE_FLOOR}, and {HIT_MARGIN} more per hit "
+                    "than the best plan with fewer hits).")
+
+
+def checks(src, team, outs, ins, squad_rows, last_gw):
+    """What SKILL.md's rules would flag about this plan, for the agent to weigh."""
+    notes = []
+    after = [p for p in team.squad if p not in outs] + list(ins)
+    recent_of = {r["id"]: r.get("recent") for r in squad_rows}
+    for pid in outs:
+        verdict = ((recent_of.get(pid) or {}).get("underlying_last_4") or {}).get("verdict") or ""
+        if verdict.startswith("unlucky"):
+            notes.append(f"{team.players[pid]['web_name']} (out) is unlucky: chances are there. "
+                         "Don't sell on a blank run alone.")
+    for pid in ins:
+        e = team.players[pid]
+        try:
+            recent = snap.recent_matches(src.get(f"element-summary/{pid}/"), team.pos(pid), last_gw)
+            verdict = (recent.get("underlying_last_4") or {}).get("verdict") or ""
+        except snap.FetchError:
+            verdict = None
+            notes.append(f"{e['web_name']} (in): no match data, so his form verdict is unknown.")
+        if verdict and verdict.startswith("running hot"):
+            notes.append(f"{e['web_name']} (in) is running hot: returns well above chances. "
+                         "Don't buy on returns alone.")
+        mates = [team.players[p]["web_name"] for p in after if p != pid and team.players[p]["team"] == e["team"]]
+        if mates:
+            notes.append(f"{e['web_name']} (in) shares a club with {', '.join(mates)}: say why both are worth holding.")
+        if e.get("status", "a") != "a":
+            notes.append(f"{e['web_name']} (in) has an FPL flag: {e.get('news') or e['status']}.")
+    return notes
+
+
+def names(text_list, elements, by_id):
+    out = []
+    for text in text_list or []:
+        for token in snap.squad_tokens(text):
+            out.append(int(token) if token.isdigit() and int(token) in by_id else snap.find_player(elements, token)["id"])
+    return out
+
+
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--team-id", type=int, required=True)
+    ap.add_argument("--snapshot", help="A saved fpl_snapshot.py output to start from, instead of building one.")
+    ap.add_argument("--squad", help="As in fpl_snapshot.py: the current 15 after mid-week transfers.")
+    ap.add_argument("--bank", type=float, help="Current bank in £m. Overrides the estimate.")
+    ap.add_argument("--free-transfers", type=int, help="Free transfers now. Overrides the estimate.")
+    ap.add_argument("--horizon", type=int, default=HORIZON, help="Gameweeks to plan over (default 5).")
+    ap.add_argument("--lock", action="append", help="Players who must be in the squad afterwards (keep or buy).")
+    ap.add_argument("--ignore", action="append", help="Players never to bring in.")
+    ap.add_argument("--availability", action="append", help=snap.AVAILABILITY_HELP)
+    ap.add_argument("--max-transfers", type=int, help="Most transfers in one plan (default: free transfers + 1, "
+                    "at least 2, at most 5).")
+    ap.add_argument("--plans", type=int, default=3, help="Plans to show besides roll (default 3).")
+    ap.add_argument("--data-dir", help="Read saved JSON instead of the live API.")
+    ap.add_argument("--now", help="Override the current time (ISO 8601), for testing.")
+    return ap.parse_args(argv)
+
+
+def solve(args, src):
+    if args.snapshot:
+        with open(args.snapshot, encoding="utf-8") as f:
+            snapshot = json.load(f)
+    else:
+        snap_args = ["--team-id", str(args.team_id)]
+        for flag in ("squad", "bank", "data_dir", "now"):
+            if getattr(args, flag) is not None:
+                snap_args += [f"--{flag.replace('_', '-')}", str(getattr(args, flag))]
+        for text in args.availability or []:
+            snap_args += ["--availability", text]
+        snapshot = snap.build_snapshot(snap.parse_args(snap_args), src)
+    if snapshot.get("season_over"):
+        raise SystemExit("The season is over.")
+    boot = src.get("bootstrap-static/")
+    fixtures = src.get("fixtures/")
+    elements = boot["elements"]
+    by_id = {e["id"]: e for e in elements}
+    next_gw = snapshot["next_gameweek"]
+    final_gw = max(ev["id"] for ev in boot["events"])
+    settings = boot.get("game_settings", {})
+    extra = settings.get("max_extra_free_transfers")
+    cap = extra + 1 if extra is not None else snap.DEFAULT_MAX_FREE_TRANSFERS
+    warnings = []
+    if args.horizon < 1:
+        raise SystemExit("--horizon must be at least 1.")
+    if args.horizon == 1:
+        warnings.append("Horizon is 1 gameweek. One gameweek's points are mostly luck once a player is on the "
+                        "pitch (the backtest ranks them barely better than chance), so a 1-week plan mainly "
+                        "reflects minutes. Prefer the default of 5.")
+
+    overrides = {o["id"]: {int(gw): pct for gw, pct in o["pct_by_gw"].items()}
+                 for o in snapshot.get("availability_overrides") or []}
+    overrides.update(snap.parse_availability(args.availability, elements, by_id))
+    project = snap.Projections(src, boot, fixtures, [], next_gw, final_gw, args.data_dir,
+                               weeks=args.horizon, overrides=overrides)
+    if project.projector is None:
+        raise SystemExit("The solver needs the model's projections, and past gameweeks couldn't be read.")
+    weeks = project.weeks
+    if len(weeks) < args.horizon:
+        warnings.append(f"Only {len(weeks)} gameweeks are left, so the horizon is GW{weeks[0]}-{weeks[-1]}.")
+
+    squad = [r["id"] for r in snapshot["squad"]]
+    selling = {}
+    for r in snapshot["squad"]:
+        if r.get("selling_price") is None:
+            warnings.append(f"No selling price for {r['name']}: using today's price.")
+            selling[r["id"]] = by_id[r["id"]]["now_cost"]
+        else:
+            selling[r["id"]] = round(r["selling_price"] * 10)
+    if snapshot.get("bank") is None and args.bank is None:
+        raise SystemExit("The bank is unknown. Pass --bank.")
+    bank = round((args.bank if args.bank is not None else snapshot["bank"]) * 10)
+    free = args.free_transfers if args.free_transfers is not None else snapshot.get("free_transfers_estimate")
+
+    locked = set(names(args.lock, elements, by_id))
+    ignored = set(names(args.ignore, elements, by_id))
+    must_buy = locked - set(squad)
+    pool = []
+    for pos in snap.POS.values():
+        options = [e["id"] for e in elements if snap.POS[e["element_type"]] == pos and e["id"] not in squad
+                   and e["id"] not in ignored and e.get("status") != "u" and e.get("can_select", True)]
+        options.sort(key=lambda p: -project(p)["total"])
+        pool += [p for p in options[:POOL] if project(p)["total"] > 0]
+    pool += [p for p in must_buy if p not in pool]
+    points = {pid: project(pid)["by_gw"] for pid in set(squad) | set(pool)}
+
+    team = Team(squad, bank, selling, by_id, points, formation_limits(boot),
+                settings.get("squad_team_limit", snap.DEFAULT_CLUB_LIMIT))
+    default_max = min(5, max(2, (free or 1) + 1))
+    max_transfers = args.max_transfers or max(default_max, len(must_buy))
+    found = search(team, pool, max_transfers, locked & set(squad), must_buy)
+
+    scored = []
+    for (outs, ins), weekly in found.items():
+        row = score(team, outs, ins, weekly, free)
+        row.update(outs=outs, ins=ins, weekly=weekly)
+        scored.append(row)
+    scored.sort(key=lambda r: (-r["adjusted_gain"], -r["raw_gain"], len(r["ins"])))
+    # The best plan for each set of players sold, so the plans shown are real alternatives.
+    distinct, seen = [], set()
+    for row in scored:
+        if row["outs"] not in seen:
+            seen.add(row["outs"])
+            distinct.append(row)
+    choice, why = recommend(distinct, free, cap)
+    shown = distinct[:args.plans]
+    if choice is not None and choice >= args.plans:
+        shown.append(distinct[choice])
+
+    def money(tenths):
+        return round(tenths / 10, 1)
+
+    def describe(row):
+        outs, ins = row["outs"], row["ins"]
+        pairs = []
+        for pos in snap.POS.values():
+            o = [p for p in outs if team.pos(p) == pos]
+            i = [p for p in ins if team.pos(p) == pos]
+            for a, b in zip(o, i):
+                pairs.append({"out": by_id[a]["web_name"], "in": by_id[b]["web_name"], "pos": pos,
+                              "selling_price": money(selling[a]), "price": money(by_id[b]["now_cost"]),
+                              "projected_out": project(a)["total"], "projected_in": project(b)["total"]})
+        spent = sum(by_id[p]["now_cost"] for p in ins) - sum(selling[p] for p in outs)
+        next_free = None if free is None else min(cap, max(free - len(ins), 0) + 1)
+        return {"transfers": pairs, "hits": row["hits"], "bank_after": money(bank - spent),
+                "free_transfers_next_gw": next_free,
+                "xi_points_by_gw": [round(x, 1) for x in row["weekly"]],
+                "points_gain": row["points_gain"], "raw_gain": row["raw_gain"],
+                "adjusted_gain": row["adjusted_gain"],
+                "rule_checks": checks(src, team, outs, ins, snapshot["squad"], next_gw - 1) or None}
+
+    roll = {"transfers": [], "hits": 0, "bank_after": money(bank),
+            "free_transfers_next_gw": None if free is None else min(cap, free + 1),
+            "xi_points_by_gw": [round(x, 1) for x in team.base], "points_gain": 0.0, "raw_gain": 0.0,
+            "adjusted_gain": 0.0}
+    if free is not None and free >= cap:
+        roll["note"] = f"{cap} transfers are banked, the most allowed: rolling wastes one."
+    plans = [describe(r) for r in shown]
+    recommended = "roll" if choice is None else shown.index(distinct[choice]) + 1
+    return {
+        "team_id": args.team_id,
+        "gameweeks": weeks,
+        "free_transfers": free,
+        "bank": money(bank),
+        "squad_source": snapshot.get("squad_source"),
+        "recommendation": {"plan": recommended, "why": why},
+        "roll": roll,
+        "plans": plans,
+        "plans_considered": len(found),
+        "locked": [by_id[p]["web_name"] for p in sorted(locked)] or None,
+        "ignored": [by_id[p]["web_name"] for p in sorted(ignored)] or None,
+        "availability_overrides": [{"player": by_id[p]["web_name"], "pct_by_gw": {str(g): v for g, v in sorted(w.items())}}
+                                   for p, w in overrides.items()] or None,
+        "adjustment": {"factor": ADJUSTMENT, "noise_floor": NOISE_FLOOR, "hit_margin_per_hit": HIT_MARGIN,
+                       "source": "fpl_backtest.py pair_test: what a projected gain was worth in past gameweeks."},
+        "warnings": warnings or None,
+        "key": ("Plans are transfers made now, scored by the best valid XI each gameweek over the horizon, "
+                "without a captain. points_gain is projected XI points over roll; raw_gain takes off "
+                "4 per hit; adjusted_gain scales points_gain by the adjustment factor first, because "
+                "projected gains have run high. recommendation.plan is 'roll' or a plan number. These "
+                "are proposals: SKILL.md's rules decide, and rule_checks lists what they'd flag. "
+                "Estimates, not forecasts."),
+    }
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        out = solve(args, snap.Source(args.data_dir))
+    except snap.FetchError as e:
+        raise SystemExit(str(e)) from None
+    for warning in out["warnings"] or []:
+        print(f"Warning: {warning}", file=sys.stderr)
+    json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
+    print()
+
+
+if __name__ == "__main__":
+    main()

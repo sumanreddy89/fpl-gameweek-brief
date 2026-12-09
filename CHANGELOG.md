@@ -14,6 +14,13 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 - The backtest adds the model and the tests it has to pass: the actual points of each model's top 20 per position over 5 gameweeks, calibration by tenth of prediction, scores for players who then played 60+ minutes, gameweeks won against each baseline, and a ship test (better rank correlation and RMSE than both baselines at every horizon, and better RMSE than "everyone scores 2"). On GW5–14 the model passed.
 - README: FPL's `ep_next` equals `form` this season, and its club strength fields are empty.
 
+**Transfer solver**
+- `fpl_solve.py` finds the transfers this gameweek that add the most projected XI points over the next five gameweeks (`--horizon`). It respects the bank at estimated selling prices, squad shape, the club limit, valid formations, free transfers up to the cap and −4 hits, and takes `--lock` and `--ignore` lists. It shows the best three plans and roll. Each plan has its raw and adjusted gain and what SKILL.md's rules would flag. It doesn't pick a captain and leaves chips alone.
+- The recommendation is roll unless the adjusted gain (projected gain × 0.71, less hits) is at least 3. A hit must add 4 more adjusted points per hit than the best plan with fewer hits. Both thresholds are provisional. A 1-gameweek horizon gives a warning.
+- `--availability NAME=GW:PCT` on the snapshot and the solver: team news replaces FPL's flag in the projections, and the output lists who was overridden.
+- Backtest: a pair test (what a projected gain over 5 gameweeks turned into, by size of gain, fitted on the earlier dates and checked on the later ones), and a top 5 instead of a top 20 for goalkeepers.
+- README: the limits section says projections run about 13% high at the top and that the model's edge is in predicting minutes.
+
 ## v1.4 (1 Dec 2026)
 
 **Transfer checks**

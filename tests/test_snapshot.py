@@ -381,25 +381,29 @@ def live_gameweek(rows):
         for pid, fid, mins, xg in rows]}
 
 
+def played_scenario(extra=(), xg=None):
+    """GW1-9 played: everyone plays 90 a week. Player13 (FWD, club 3) has 0.6 xG a match and
+    everyone else 0.1, unless xg {player id: xG} says otherwise. extra adds players as
+    (id, position, club, price in tenths); clubs 1-6 all play every gameweek."""
+    xg = {13: 0.6, **(xg or {})}
+    s = Scenario()
+    for pid, kind, club, cost in extra:
+        s.add_candidate(pid, kind, club, cost=cost)
+    s.finished = list(range(1, 10))
+    for gw in s.finished:
+        s.fixtures += [
+            {"id": gw * 10 + n, "event": gw, "team_h": h, "team_a": a, "team_h_difficulty": 3,
+             "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"}
+            for n, (h, a) in enumerate([(1, 2), (3, 4), (5, 6)], 1)]
+        fixture_of = {c: gw * 10 + (c + 1) // 2 for c in range(1, 7)}
+        s.live[gw] = live_gameweek([(e["id"], fixture_of[e["team"]], 90, xg.get(e["id"], 0.1))
+                                    for e in s.elements if e["team"] in fixture_of])
+    return s
+
+
 class Projection(unittest.TestCase):
     def played_scenario(self):
-        """GW1-9 played: everyone in the squad plays 90 a week, Player13 (FWD, club 3) has 0.6 xG."""
-        s = Scenario()
-        boot_events = [g for g in range(1, 10)]
-        for gw in boot_events:
-            s.fixtures += [
-                {"id": gw * 10 + 1, "event": gw, "team_h": 1, "team_a": 2, "team_h_difficulty": 3,
-                 "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"},
-                {"id": gw * 10 + 2, "event": gw, "team_h": 3, "team_a": 4, "team_h_difficulty": 3,
-                 "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"},
-                {"id": gw * 10 + 3, "event": gw, "team_h": 5, "team_a": 6, "team_h_difficulty": 3,
-                 "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"},
-            ]
-            fixture_of = {1: gw * 10 + 1, 2: gw * 10 + 1, 3: gw * 10 + 2, 4: gw * 10 + 2, 5: gw * 10 + 3}
-            s.live[gw] = live_gameweek([(e["id"], fixture_of[e["team"]], 90, 0.6 if e["id"] == 13 else 0.1)
-                                        for e in s.elements if e["team"] in fixture_of])
-        s.finished = boot_events
-        return s
+        return played_scenario()
 
     def test_squad_gets_five_gameweeks_from_the_model(self):
         out = self.played_scenario().run()
@@ -424,6 +428,29 @@ class Projection(unittest.TestCase):
         p = next(r for r in s.run()["squad"] if r["id"] == 13)["projection"]["by_gw"]
         self.assertLess(p[0], p[1])
         self.assertLess(p[1], p[3])
+
+    def test_availability_override_replaces_the_flag_and_is_listed(self):
+        s = self.played_scenario()
+        s.elements[12].update(status="i", chance_of_playing_next_round=0)
+        out = s.run("--availability", "Player13=10-11:0,12:50")
+        p = next(r for r in out["squad"] if r["id"] == 13)["projection"]
+        self.assertEqual(p["by_gw"][:2], [0.0, 0.0])
+        self.assertAlmostEqual(p["by_gw"][2] * 2, p["by_gw"][3], delta=0.15)  # 50% then fit
+        self.assertEqual(p["availability"], "override")
+        self.assertEqual(out["availability_overrides"],
+                         [{"player": "Player13", "id": 13, "pct_by_gw": {"10": 0, "11": 0, "12": 50}}])
+
+    def test_flagged_player_without_override_says_so(self):
+        s = self.played_scenario()
+        s.elements[12].update(status="d", chance_of_playing_next_round=75)
+        p = next(r for r in s.run()["squad"] if r["id"] == 13)["projection"]
+        self.assertIn("FPL flag", p["availability"])
+
+    def test_bad_availability_is_explained(self):
+        for bad in ("Player13", "Player13=soon", "Player13=12:150"):
+            with self.assertRaises(SystemExit) as caught:
+                self.played_scenario().run("--availability", bad)
+            self.assertIn("--availability", str(caught.exception))
 
     def test_without_past_gameweeks_it_falls_back_and_says_so(self):
         out = Scenario().run()

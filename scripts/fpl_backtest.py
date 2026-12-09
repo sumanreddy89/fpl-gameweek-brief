@@ -56,7 +56,7 @@ from fpl_model import Season  # noqa: F401  (tests and callers build a Season fr
 HORIZON = 5
 WINDOW = 4
 MIN_APPEARANCES = 2
-TOP_N = 20
+TOP_N = {"GK": 5, "DEF": 20, "MID": 20, "FWD": 20}
 PLAYED = 60
 
 
@@ -175,35 +175,124 @@ def calibration(rows, bins=10):
     return {"by_tenth": out, "predicted_over_actual": ratio}
 
 
-def decision_test(season, rows, names, horizon, top_n=TOP_N):
-    """For each prediction date with `horizon` finished gameweeks after it, take each
-    model's top_n players per position by predicted points over those gameweeks and
-    average what they actually scored. `hindsight` is the best top_n, for scale."""
-    preds, actual = {}, {}
+def totals_over(rows, horizon):
+    """Predicted and actual points summed over the `horizon` gameweeks after each prediction
+    date: {model: {(upto, pid): predicted}}, {(upto, pid): actual}. Only dates with all
+    `horizon` gameweeks finished are kept."""
+    preds, actual, seen = {}, {}, {}
     for r in rows:
         if r["target"] - r["upto"] <= horizon:
             key = (r["upto"], r["pid"])
-            preds.setdefault(r["model"], {}).setdefault(key, {})[r["target"]] = r["pred"]
-            actual.setdefault(key, {})[r["target"]] = r["actual"]
-    full = {k for k, v in actual.items() if len(v) == horizon}
-    uptos = sorted({u for u, _ in full})
+            preds.setdefault(r["model"], {})[key] = preds.get(r["model"], {}).get(key, 0.0) + r["pred"]
+            if r["model"] == rows[0]["model"]:
+                actual[key] = actual.get(key, 0) + r["actual"]
+                seen[key] = seen.get(key, 0) + 1
+    full = {k for k, n in seen.items() if n == horizon}
+    return ({m: {k: v for k, v in p.items() if k in full} for m, p in preds.items()},
+            {k: v for k, v in actual.items() if k in full})
+
+
+def by_position(season, keys):
+    out = {}
+    for key in keys:
+        out.setdefault(snap.POS[season.players[key[1]]["element_type"]], []).append(key)
+    return out
+
+
+def decision_test(season, rows, names, horizon, top_n=None):
+    """For each prediction date with `horizon` finished gameweeks after it, take each
+    model's top players per position (TOP_N; 5 goalkeepers, as about 20 keepers play
+    regularly) by predicted points over those gameweeks and average what they actually
+    scored. `hindsight` is the best possible pick, for scale."""
+    top_n = top_n or TOP_N
+    preds, actual = totals_over(rows, horizon)
+    uptos = sorted({u for u, _ in actual})
     out = {name: {} for name in [*names, "all_regulars", "hindsight"]}
     for pos in snap.POS.values():
+        n = top_n[pos]
         totals = {name: [] for name in out}
         for upto in uptos:
-            keys = [k for k in full if k[0] == upto
-                    and snap.POS[season.players[k[1]]["element_type"]] == pos]
-            if len(keys) < top_n:
+            keys = by_position(season, [k for k in actual if k[0] == upto]).get(pos, [])
+            if len(keys) < n:
                 continue
-            got = {k: sum(actual[k].values()) for k in keys}
             for name in names:
-                best = sorted(keys, key=lambda k, n=name: (-sum(preds[n][k].values()), k[1]))[:top_n]
-                totals[name].append(sum(got[k] for k in best) / top_n)
-            totals["all_regulars"].append(sum(got.values()) / len(keys))
-            totals["hindsight"].append(sum(sorted(got.values(), reverse=True)[:top_n]) / top_n)
+                best = sorted(keys, key=lambda k, m=name: (-preds[m][k], k[1]))[:n]
+                totals[name].append(sum(actual[k] for k in best) / n)
+            totals["all_regulars"].append(sum(actual[k] for k in keys) / len(keys))
+            totals["hindsight"].append(sum(sorted((actual[k] for k in keys), reverse=True)[:n]) / n)
         for name, values in totals.items():
             out[name][pos] = round(sum(values) / len(values), 2) if values else None
-    return {"prediction_dates": [f"after GW{u}" for u in uptos], "points_per_player": out}
+    return {"prediction_dates": [f"after GW{u}" for u in uptos], "top_n": top_n,
+            "points_per_player": out}
+
+
+PAIR_BUCKETS = [0, 1, 2, 3, 4, 6, 8, 12]
+
+
+def pair_buckets(pairs):
+    """Pairs of (predicted difference, actual difference), grouped by predicted difference."""
+    out = []
+    edges = PAIR_BUCKETS + [None]
+    for low, high in zip(edges, edges[1:]):
+        part = [(d, a) for d, a in pairs if d >= low and (high is None or d < high)]
+        if not part:
+            continue
+        out.append({
+            "predicted": f"{low}+" if high is None else f"{low}-{high}", "pairs": len(part),
+            "mean_predicted": round(sum(d for d, _ in part) / len(part), 2),
+            "mean_actual": round(sum(a for _, a in part) / len(part), 2),
+            # how often the player the model preferred really scored more (a tie counts half)
+            "right_pct": round(100 * sum((a > 0) + 0.5 * (a == 0) for _, a in part) / len(part)),
+            # how often he scored more than 4 more: what a -4 hit needs
+            "beat_4_pct": round(100 * sum(a > 4 for _, a in part) / len(part)),
+        })
+    return out
+
+
+def pair_test(season, rows, horizon, name="model", top_n=None):
+    """The decision a transfer solver makes: one player instead of another in the same
+    position, over `horizon` gameweeks. For each prediction date and position, every pair
+    in which the player the model prefers is one of its top picks (TOP_N), with the
+    predicted and the actual difference in points.
+
+    `factor` is actual over predicted difference, summed over the pairs: what one projected
+    point of gain has been worth. It is fitted on the earlier half of the prediction dates
+    and checked on the later half."""
+    top_n = top_n or TOP_N
+    preds, actual = totals_over(rows, horizon)
+    pred = preds.get(name, {})
+    uptos = sorted({u for u, _ in actual})
+    pairs = {}
+    for upto in uptos:
+        for pos, keys in by_position(season, [k for k in actual if k[0] == upto]).items():
+            keys.sort(key=lambda k: (-pred[k], k[1]))
+            for i, better in enumerate(keys[:top_n[pos]]):
+                for other in keys[i + 1:]:
+                    pairs.setdefault(upto, []).append((pred[better] - pred[other], actual[better] - actual[other]))
+    half = (len(uptos) + 1) // 2
+    fit_dates, check_dates = uptos[:half], uptos[half:]
+
+    def pooled(dates):
+        return [p for u in dates for p in pairs.get(u, [])]
+
+    def factor(xs):
+        total = sum(d for d, _ in xs)
+        return round(sum(a for _, a in xs) / total, 3) if total else None
+
+    fitted = factor(pooled(fit_dates))
+    check = pair_buckets(pooled(check_dates))
+    for row in check:
+        row["adjusted"] = round(row["mean_predicted"] * fitted, 2) if fitted is not None else None
+    return {
+        "horizon": horizon,
+        "fit": {"dates": [f"after GW{u}" for u in fit_dates], "factor": fitted,
+                "buckets": pair_buckets(pooled(fit_dates))},
+        "check": {"dates": [f"after GW{u}" for u in check_dates], "factor": factor(pooled(check_dates)),
+                  "buckets": check},
+        "all_dates": {"factor": factor(pooled(uptos)), "buckets": pair_buckets(pooled(uptos))},
+        "note": "The two halves share some gameweeks (each date looks 5 ahead), so the check is "
+                "out of sample for the fitting dates, not for every match.",
+    }
 
 
 def head_to_head(rows, name, rivals, horizon, rank=True):
@@ -299,6 +388,8 @@ def backtest(season, models=None, horizon=HORIZON, first_gw=WINDOW + 1):
     counts = {str(h): len(pick(next(iter(models)), weeks=h)) for h in range(1, horizon + 1)}
     ranked_models = [m for m in models if m not in REFERENCE]
     extra = {"decision_test": decision_test(season, rows, ranked_models, horizon)}
+    if "model" in models:
+        extra["pair_test"] = pair_test(season, rows, horizon)
     candidates = [m for m in ("model", "heuristic") if m in models]
     extra["gameweeks_won"] = {
         m: {**head_to_head(rows, m, [b for b in BASELINES if b in models], horizon),
@@ -349,6 +440,7 @@ def build(args, src):
         "ship_test": extra.get("ship_test"),
         "models": report,
         "decision_test": extra["decision_test"],
+        "pair_test": extra.get("pair_test"),
         "gameweeks_won": extra["gameweeks_won"],
         "reference": "everyone_scores_2 predicts 2 points a match for every player. It can't tell "
                      "players apart, so a model that doesn't beat it adds nothing. It has no rank "
@@ -363,9 +455,13 @@ def build(args, src):
             "by_weeks_ahead_played_60 keeps only players who then played 60+ minutes, so it shows "
             "how well points were predicted once minutes were right.",
             "decision_test: average actual points per player, over the next "
-            f"{HORIZON} gameweeks, of each model's top {TOP_N} per position. all_regulars is the "
-            "average regular; hindsight the best possible top 20.",
+            f"{HORIZON} gameweeks, of each model's top 20 per position (top 5 goalkeepers). all_regulars is the "
+            "average regular; hindsight the best possible pick.",
             "calibration: predicted_over_actual above 1 means the model runs high.",
+            "pair_test: for pairs in one position where the model's preferred player is one of its "
+            "top picks, what a predicted gain over 5 gameweeks turned into. right_pct is how often "
+            "the preferred player scored more; beat_4_pct how often by more than 4, what a hit needs; "
+            "factor is what one projected point of gain was worth.",
             "Injury and suspension flags from past deadlines aren't public, so no model here "
             "knows a player was ruled out in advance; the live projections do.",
             "Fixture difficulty for past matches is FPL's current figure, which can differ "

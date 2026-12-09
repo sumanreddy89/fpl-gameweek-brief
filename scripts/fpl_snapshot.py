@@ -587,11 +587,13 @@ class Projections:
     the day, because a finished gameweek doesn't change. If they can't be read, every
     projection falls back to the old heuristic and says so."""
 
-    def __init__(self, src, boot, fixtures, gws, next_gw, final_gw, data_dir=None):
+    def __init__(self, src, boot, fixtures, gws, next_gw, final_gw, data_dir=None, weeks=PROJECTION_WEEKS,
+                 overrides=None):
         import fpl_model  # here, not at the top: fpl_model imports this module
         self.model = fpl_model
         self.fixtures, self.gws, self.last_gw = fixtures, gws, next_gw - 1
-        self.weeks = [g for g in range(next_gw, next_gw + PROJECTION_WEEKS) if g <= final_gw]
+        self.weeks = [g for g in range(next_gw, next_gw + weeks) if g <= final_gw]
+        self.overrides = overrides or {}
         self.by_id = {e["id"]: e for e in boot["elements"]}
         self.cache = {}
         self.gap = None
@@ -621,16 +623,50 @@ class Projections:
             return {"method": "heuristic", "total": projected_points(e, self.gws, self.fixtures, self.last_gw),
                     "gameweeks": f"GW{self.gws[0]}-{self.gws[-1]}" if self.gws else None}
         prof = self.projector.profile(pid)
+        override = self.overrides.get(pid)
         points, clean_sheets = [], []
         for ahead, gw in enumerate(self.weeks, 1):
             expected, clean_sheet = self.projector.gameweek(pid, gw)
-            points.append(round(expected * self.model.availability(e, ahead), 1))
+            share = override.get(gw, 100) / 100 if override else self.model.availability(e, ahead)
+            points.append(round(expected * share, 1))
             clean_sheets.append(None if clean_sheet is None else round(100 * clean_sheet))
         out = {"method": "model", "total": round(sum(points), 1), "by_gw": points,
                "minutes": round(prof.minutes), "starts_60_pct": round(100 * prof.p60)}
+        if override:
+            out["availability"] = "override"
+        elif e.get("status", "a") != "a" or (e.get("chance_of_playing_next_round") or 100) < 100:
+            out["availability"] = "FPL flag, assumed fully fit 4 gameweeks later"
         if prof.pos in ("GK", "DEF"):
             out["clean_sheet_pct"] = clean_sheets
         return out
+
+
+AVAILABILITY_HELP = ("Team news the model can't see, as NAME=GW:PCT: his chance of playing (0-100) in that "
+                     "gameweek. Ranges and lists work: 'Saka=15-16:0' (out for GW15-16), "
+                     "'Isak=15:50,16:75'. Gameweeks not listed count as fully fit, replacing FPL's flag. "
+                     "Repeat for each player.")
+
+
+def parse_availability(texts, elements, by_id):
+    """{player id: {gameweek: chance of playing in %}} from --availability values."""
+    out = {}
+    for text in texts or []:
+        name, sep, spec = text.partition("=")
+        if not sep or not name.strip() or not spec.strip():
+            raise SystemExit(f"--availability '{text}': write it as NAME=GW:PCT, e.g. 'Saka=15-16:0'.")
+        name = name.strip()
+        pid = int(name) if name.isdigit() and int(name) in by_id else find_player(elements, name)["id"]
+        weeks = {}
+        for part in spec.split(","):
+            match = re.fullmatch(r"\s*(?:GW)?(\d+)(?:\s*-\s*(?:GW)?(\d+))?\s*:\s*(\d+)\s*%?\s*", part, re.I)
+            if not match:
+                raise SystemExit(f"--availability '{text}': can't read '{part.strip()}'. Use GW:PCT or GW-GW:PCT.")
+            first, last, pct = int(match[1]), int(match[2] or match[1]), int(match[3])
+            if pct > 100 or last < first:
+                raise SystemExit(f"--availability '{text}': the chance must be 0-100 and ranges low-high.")
+            weeks.update({gw: pct for gw in range(first, last + 1)})
+        out.setdefault(pid, {}).update(weeks)
+    return out
 
 
 def parse_args(argv=None):
@@ -645,6 +681,7 @@ def parse_args(argv=None):
                     help="Minimum season minutes for a transfer candidate (default 450, about 5 full games).")
     ap.add_argument("--all-prices", action="store_true",
                     help="List candidates even if one transfer can't afford them.")
+    ap.add_argument("--availability", action="append", help=AVAILABILITY_HELP)
     ap.add_argument("--data-dir", help="Read saved JSON instead of the live API.")
     ap.add_argument("--now", help="Override the current time (ISO 8601), for testing.")
     return ap.parse_args(argv)
@@ -682,7 +719,8 @@ def build_snapshot(args, src):
     gws = [g for g in range(next_gw, next_gw + args.horizon) if g <= final_gw]
 
     data_gaps = []
-    project = Projections(src, boot, fixtures, gws, next_gw, final_gw, args.data_dir)
+    overrides = parse_availability(getattr(args, "availability", None), elements, by_id)
+    project = Projections(src, boot, fixtures, gws, next_gw, final_gw, args.data_dir, overrides=overrides)
     if project.gap:
         data_gaps.append(project.gap)
     fh_weeks = free_hit_weeks(history)
@@ -883,6 +921,10 @@ def build_snapshot(args, src):
         "data_gaps": data_gaps or None,
         "fdr_key": "Fixture number is FPL difficulty, 1 easy to 5 hard.",
         "projection_gameweeks": project.weeks if project.projector else None,
+        # Team news given with --availability, which replaces FPL's flag for these players.
+        "availability_overrides": [{"player": by_id[pid]["web_name"], "id": pid,
+                                    "pct_by_gw": {str(gw): pct for gw, pct in sorted(weeks.items())}}
+                                   for pid, weeks in overrides.items()] or None,
         "projection_key": ("projection.by_gw is expected points in each of projection_gameweeks (total "
                            "is their sum), minutes the expected minutes a match and starts_60_pct how "
                            "often he plays 60+. FPL's chance of playing is already allowed for. It is "

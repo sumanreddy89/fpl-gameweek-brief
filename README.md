@@ -58,6 +58,7 @@ fpl-gameweek-brief/
 │   ├── fpl_leagues.py       # compares your picks with your mini-leagues
 │   ├── fpl_model.py         # projected points per player per gameweek
 │   ├── fpl_backtest.py      # scores points predictions on gameweeks already played
+│   ├── fpl_solve.py         # finds the transfers that add the most projected points
 │   ├── render_brief.py      # turns the agent's decisions into the brief page
 │   └── fpl_scorecard.py     # scores past calls against the real points
 ├── tests/                   # offline tests on invented data
@@ -102,6 +103,16 @@ Two kinds of shrinkage stop a few big games from making a star. Every per-90 rat
 It needs one `event/<gw>/live/` request per finished gameweek. Those are cached on disk for the day. If they can't be read, the snapshot falls back to the old heuristic and lists that under `data_gaps`.
 
 **How well it does.** `python3 scripts/fpl_backtest.py` predicts every regular player's points for GW5 onwards, using only earlier gameweeks, and compares the model with the old heuristic, two "last 4" averages and a flat "everyone scores 2" guess. On 2026/27 GW5–14 it had the best RMSE and rank correlation at every horizon from 1 to 5 weeks ahead, and it beat both "last 4" baselines on both measures in every gameweek. Its rank correlation was 0.42 one week ahead and 0.35 five weeks ahead, against 0.35 and 0.31 for "last 4 gameweeks". Across all its predictions it runs about 2% high, though its top tenth ran about 13% high. Most of its edge in a single week comes from predicting minutes. Among players who did play 60+ minutes, no model ranks one week's points much better than chance. Run the backtest for the current numbers. They are estimates for comparing players, not forecasts.
+
+**Team news the model can't see.** The model knows who has been playing, not who will. Pass what the news says with `--availability` (to the snapshot or the solver): `"Saka=15-16:0"` means out for GW15–16, and `"Isak=15:50"` means a 50% chance in GW15. Listed gameweeks replace FPL's flag, unlisted ones count as fully fit, and the output names every player overridden.
+
+### Transfer solver
+
+`python3 scripts/fpl_solve.py --team-id <ID>` searches the transfers you could make now for the ones that add the most projected points over the next five gameweeks (`--horizon`). It scores each plan by your best valid starting XI each week (no captain: that stays a judgment call) and takes 4 off for every transfer beyond your free ones. Every plan has to fit your bank at the estimated selling prices, the 15-man shape and the 3-per-club limit. It tries every single transfer, every pair from each position's top 30 projected players, and longer plans grown from the best pairs. `--lock` keeps or buys players, and `--ignore` rules players out. It shows the best three plans, each with a different set of players sold, and always shows rolling alongside them.
+
+Projected gains run high, and a solver picks the biggest, which are the likeliest overestimates. The backtest's pair test measured what a projected gain has been worth: one projected point has turned into about 0.7–0.8 real points. So every plan shows its raw gain and an adjusted gain (the projected gain × 0.71, then minus any hit). The solver recommends rolling unless the adjusted gain is at least 3, the point below which the player the model preferred outscored the other only 53–62% of the time. A plan with a −4 hit must also add 4 more adjusted points per hit than the best plan with fewer hits. Hits that cleared that bar paid for themselves about two times in three. Both thresholds are proposals from one season's data.
+
+The solver only proposes. The brief's rules (rolling is the default, never buy a player running hot, same-club overlap) still decide, so each plan lists what those rules would flag. Chips are out of scope.
 
 **Two things the FPL API doesn't make obvious.** This season `ep_next` (FPL's own expected points) equals `form` for every available player: it is simply points per match over the last 30 days. And the club strength fields in `bootstrap-static` are empty: `strength` is null and every `strength_attack_*` and `strength_defence_*` is 0, with only the coarse `strength_overall_*` (2–5) filled in. That's why club strength here comes from match xG.
 
@@ -148,6 +159,8 @@ The skill uses the open Agent Skills layout: a folder containing a `SKILL.md`. A
 - **Selling prices are an estimate,** worked out from your public transfer log. Check the app if a move is tight on budget.
 - **Some sandboxes block the FPL site.** The skill falls back to a browser tool or to smaller endpoints when that happens. Price alerts and mini-league analysis need the scripts to reach the site.
 - **Price predictions are a guide.** FPL's predictor doesn't guarantee a price change.
+- **Projections run high at the top.** The players the model rates highest have scored about 13% less than it projected. That's why the solver discounts every gain before it recommends a move, and why a projection is never quoted as a forecast.
+- **The model is good at who plays, not at what they score.** Most of its edge comes from predicting minutes. Once a player is on the pitch for 60+ minutes, one week's points are close to luck, and no model here ranks them much better than chance. Trust it over five weeks, not one, and tell it team news it can't know with `--availability`.
 
 ## Tests
 
