@@ -52,6 +52,7 @@ fpl-gameweek-brief/
 ├── SKILL.md                 # instructions the agent follows
 ├── docs/
 │   ├── example-brief.png    # the example above
+│   ├── EXAMPLE-IMAGE.md     # how the example image is made, and where its inputs are kept
 │   └── SCHEDULING.md        # routine setup and a ready-to-paste prompt
 ├── scripts/                 # Python 3, standard library only
 │   ├── fpl_snapshot.py      # pulls and trims the public FPL data

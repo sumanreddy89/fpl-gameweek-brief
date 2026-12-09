@@ -5,6 +5,8 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 ## Unreleased
 
 **Docs**
+- The README example image and `examples/brief.json` show the deadline in London time (18:30) instead of the author's local time. Only the image's heading was re-rendered; the rest is unchanged.
+- `docs/EXAMPLE-IMAGE.md`: how the example image is made, and to keep its snapshot and settings outside the repo so it can be re-rendered.
 - README: "What you get" lists the track record of past calls and the weekly check of whether the brief is working.
 
 ## v1.5 (9 Dec 2026)
