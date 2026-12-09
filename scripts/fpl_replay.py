@@ -192,6 +192,17 @@ def decide(rp, team_id, g, history, transfers):
         later = swap(now, moving["outs"], moving["ins"])
         row["move_path"] = {"pred": moving["adjusted_gain"],
                             "actual": rp.actual([now] + [later] * (H - 1), g) - nothing - solver.HIT * best["hits"]}
+    # The manager's own decision at this deadline, held for the horizon like the solver's
+    # plan (a Free Hit squad lasts its one gameweek, then the squad reverts), less its hits.
+    try:
+        chosen = [p["element"] for p in src.get(f"entry/{team_id}/event/{g}/picks/")["picks"]]
+        squads = [chosen] + ([squad] if g in fh else [chosen]) * (H - 1)
+        hit = next((r.get("event_transfers_cost") or 0 for r in current if r["event"] == g), 0)
+        row["real_decision"] = {"actual": rp.actual(squads, g) - nothing - hit, "hits_cost": hit,
+                                "transfers": next((r.get("event_transfers") or 0 for r in current
+                                                   if r["event"] == g), 0)}
+    except snap.NotFound:
+        pass
     # What the manager really did over the same gameweeks, scored the same way, less real hits.
     real, cost = [], 0
     for w in range(g, g + H):
@@ -301,6 +312,24 @@ def group_report(rows):
                                                  r["roll_path"]["actual"]) - r["real"]["actual"]
                                 if ("move_path" in r if r["move"] else "roll_path" in r) else None),
     }
+    # One deadline each: the solver's call (its plan, or nothing when it rolls) against the
+    # manager's own decision at the same deadline, both held for the horizon.
+    same = [r for r in rows if "real_decision" in r]
+
+    def call(r):
+        return r["recommended"]["actual"] if r["move"] else 0
+
+    out["against_real_decision"] = {
+        "decisions": len(same),
+        "real_decision_vs_nothing": stat([r["real_decision"]["actual"] for r in same]),
+        "solver_call_vs_nothing": stat([call(r) for r in same]),
+        "solver_minus_real": stat([call(r) - r["real_decision"]["actual"] for r in same]),
+        "solver_better_pct": share([call(r) > r["real_decision"]["actual"] for r in same]),
+        "tied_pct": share([call(r) == r["real_decision"]["actual"] for r in same]),
+        "by_manager": clustered(same, lambda r: call(r) - r["real_decision"]["actual"]),
+        "when_solver_moves": stat([call(r) - r["real_decision"]["actual"] for r in same if r["move"]]),
+        "when_solver_rolls": stat([call(r) - r["real_decision"]["actual"] for r in same if not r["move"]]),
+    }
     best0 = [r["best_by_hits"]["0"] for r in rows if "0" in r["best_by_hits"]]
     out["noise_floor"] = {f"{lo} to {hi}": {"predicted": stat([b["pred"] for b in sel]),
                                             "actual": stat([b["actual"] for b in sel]),
@@ -335,6 +364,9 @@ def report(rows):
             "their squads as they were, so doing nothing looks good there by construction.",
             "The adjustment factor was fitted on the backtest's gameweeks, which overlap the replay's, "
             "so agreement with it is partly in-sample.",
+            "against_real_decision compares one deadline with one deadline: the solver's call "
+            "against the squad the manager really chose then, both held for the horizon, so it's the "
+            "fair comparison of a single decision. The managers knew team news; the solver didn't.",
             "against_real_managers: the solver's path is its call now plus next week's free transfers; "
             "the managers made every transfer and chip they really made, but chips aren't scored here "
             "(no captain, no Bench Boost) and their real hits are taken off.",

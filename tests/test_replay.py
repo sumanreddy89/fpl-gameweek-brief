@@ -42,6 +42,7 @@ class Replay(unittest.TestCase):
         for r in rows:
             # The manager never changed his squad, so what he really did is doing nothing.
             self.assertEqual(r["real"], {"actual": 0, "hits_cost": 0, "chips": []})
+            self.assertEqual(r["real_decision"], {"actual": 0, "hits_cost": 0, "transfers": 0})
             self.assertIn("roll_path", r)
             best = r["best_by_hits"]["0"]
             self.assertGreater(best["pred"], 0)
@@ -50,6 +51,7 @@ class Replay(unittest.TestCase):
         self.assertEqual((group["decisions"], group["managers"]), (3, 1))
         self.assertEqual(group["against_real_managers"]["real_vs_nothing"]["mean"], 0)
         self.assertIn("by_plan_size", group)
+        self.assertEqual(group["against_real_decision"]["real_decision_vs_nothing"]["mean"], 0)
         self.assertTrue(any("in-sample" in n for n in report["notes"]))
 
     def test_the_report_reads_saved_rows(self):
