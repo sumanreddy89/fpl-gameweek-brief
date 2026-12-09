@@ -359,6 +359,28 @@ def purchase_prices(squad_ids, new_ids, by_id, transfers, free_hit_weeks):
     return prices
 
 
+def club_overlap(squad, outs, ins):
+    """Incoming players whose club overlap the brief must explain: the moves raise the number
+    of players from his club, or put a second player from it into his line. A like-for-like
+    swap inside a club passes. squad, outs and ins are rows with "name", "club" and "pos".
+    Returns [(incoming row, [his teammates after the moves])]."""
+    sold = {r["name"] for r in outs}
+    after = [r for r in squad if r["name"] not in sold] + list(ins)
+
+    def count(rows, club, pos=None):
+        return sum(1 for r in rows if r["club"] == club and (pos is None or r["pos"] == pos))
+
+    found = []
+    for row in ins:
+        club, pos = row["club"], row["pos"]
+        more = count(after, club) > count(squad, club)
+        line = count(after, club, pos) > count(squad, club, pos) and count(after, club, pos) >= 2
+        mates = [r["name"] for r in after if r is not row and r["club"] == club]
+        if (more or line) and mates:
+            found.append((row, mates))
+    return found
+
+
 def replaceable_by(candidate, squad_ids, by_id, selling, bank, club_counts, club_limit):
     """Names of squad players this candidate could directly replace."""
     names = []
@@ -611,6 +633,29 @@ class Projections:
                         "(ep_next plus form scaled by fixture difficulty), which predicts worse.")
         else:
             self.projector = fpl_model.Projector(fpl_model.Season(boot, fixtures, live), max(finished))
+
+    def factors(self, pid):
+        """The projection as minutes x points per match x fixtures, multiplied: total equals
+        their product. minutes is the share of a match he's expected to play, after FPL's flag
+        or an override; points_per_match his points per 90 against an average opponent;
+        fixtures the number and difficulty of his matches (1.0 is one average match)."""
+        e = self.by_id[pid]
+        prof = self.projector.profile(pid)
+        override = self.overrides.get(pid)
+        games = available = 0.0
+        for ahead, gw in enumerate(self.weeks, 1):
+            n = len(self.projector.season.games_in(pid, gw))
+            share = override.get(gw, 100) / 100 if override else self.model.availability(e, ahead)
+            games += n
+            available += n * share
+        total = self(pid)["total"]
+        per_match_available = available / games if games else 1.0
+        played = prof.minutes / 90
+        neutral = self.projector.neutral(pid)
+        minutes = per_match_available * played
+        per_90 = neutral / played if played else 0.0
+        fixtures = total / (per_match_available * neutral) if per_match_available * neutral else games
+        return {"minutes": minutes, "points_per_match": per_90, "fixtures": fixtures}
 
     def __call__(self, pid):
         if pid not in self.cache:

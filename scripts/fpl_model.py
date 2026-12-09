@@ -307,6 +307,15 @@ def fixture_points(prof, strength, club, opponent, home):
     return sum(parts.values()), parts, math.exp(-conceded)
 
 
+class Neutral:
+    """An average opponent at a neutral ground, for points per match without the fixture."""
+
+    def __init__(self, league):
+        self.league, self.home, self.away = league, 1.0, 1.0
+
+    attack = defence = type("Average", (dict,), {"__missing__": lambda self, key: 1.0})()
+
+
 class Projector:
     """Expected points for any player in any later gameweek, from matches up to `upto`."""
 
@@ -320,6 +329,11 @@ class Projector:
         if pid not in self.profiles:
             self.profiles[pid] = profile(self.season, pid, self.upto, self.priors)
         return self.profiles[pid]
+
+    def neutral(self, pid):
+        """Expected points in one match against an average opponent at a neutral ground."""
+        return fixture_points(self.profile(pid), Neutral(self.strength.league),
+                              self.season.players[pid]["team"], 0, True)[0]
 
     def gameweek(self, pid, gw):
         """(expected points, clean-sheet chance of the first match or None) in a gameweek."""

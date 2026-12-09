@@ -154,6 +154,16 @@ class Scoring(unittest.TestCase):
         self.assertEqual(report["last_4_gameweeks"]["by_weeks_ahead"]["1"]["mae"], 0.0)
 
 
+class SolverConstants(unittest.TestCase):
+    def test_suggestions_follow_the_buckets(self):
+        buckets = [{"from": 0, "right_pct": 52, "beat_4_pct": 40}, {"from": 4, "right_pct": 61, "beat_4_pct": 48},
+                   {"from": 8, "right_pct": 58, "beat_4_pct": 60}, {"from": 12, "right_pct": 80, "beat_4_pct": 70}]
+        out = bt.solver_constants(0.75, buckets)
+        self.assertEqual(out["suggested_today"]["noise_floor"], 9.0)  # 58% at 8-12 breaks the run
+        self.assertEqual(out["suggested_today"]["hit_margin_per_hit"], 5.0)  # 12 x 0.75 - 4
+        self.assertEqual(out["in_use"]["factor"], bt.solver.ADJUSTMENT)
+
+
 class EndToEnd(unittest.TestCase):
     def test_reads_saved_files_and_reports_every_model(self):
         boot, fixtures, live = make_data({1: {gw: gw % 3 for gw in range(1, GWS + 1)},

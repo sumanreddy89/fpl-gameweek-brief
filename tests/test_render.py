@@ -180,7 +180,7 @@ class TransferRules(unittest.TestCase):
         """Regression for GW12-13 (26 and 30 Nov 2026): Wirtz in, with Barcola from the same
         club already in the squad and not mentioned."""
         s = snap()
-        s["candidates"]["FWD"][0]["same_club_in_squad"] = ["Middle"]
+        s["squad"][2]["club"] = "T9"  # Middle plays for Newboy's club
         move = {"out": "Striker", "in": "Newboy", "reason": "clearly better"}
         problems = rb.check_transfers(s, {"transfers": [move]})
         self.assertTrue(any("shares" in p and "Middle" in p for p in problems), problems)
@@ -189,10 +189,28 @@ class TransferRules(unittest.TestCase):
 
     def test_swapping_teammates_is_fine(self):
         s = snap()
-        s["candidates"]["FWD"][0]["same_club_in_squad"] = ["Striker"]
+        s["squad"][3]["club"] = "T9"  # Striker and Newboy are teammates
         problems = rb.check_transfers(s, {"transfers": [
             {"out": "Striker", "in": "Newboy", "reason": "clearly better"}]})
         self.assertFalse([p for p in problems if "shares" in p], problems)
+
+    def test_like_for_like_swap_with_other_teammates_owned_is_fine(self):
+        """Regression for the GW15 solver run (9 Dec 2026): Calafiori -> Gabriel, Arsenal
+        defender for Arsenal defender, was flagged because Konsa and Odegaard (Arsenal) are
+        owned, though the Arsenal count and the Arsenal defenders stay the same."""
+        s = snap()
+        s["squad"][1]["club"] = s["squad"][2]["club"] = s["squad"][3]["club"] = "T9"
+        problems = rb.check_transfers(s, {"transfers": [
+            {"out": "Striker", "in": "Newboy", "reason": "clearly better"}]})
+        self.assertFalse([p for p in problems if "shares" in p], problems)
+
+    def test_second_player_from_a_club_in_one_line_needs_a_reason(self):
+        s = snap()
+        s["squad"][1]["club"] = s["squad"][2]["club"] = "T9"  # Back (DEF) and Middle (MID)
+        s["candidates"]["DEF"] = [player("Newback", "DEF", club="T9")]
+        problems = rb.check_transfers(s, {"transfers": [
+            {"out": "Middle", "in": "Newback", "reason": "clearly better"}]})
+        self.assertTrue(any("shares" in p and "Back" in p for p in problems), problems)
 
     def test_candidate_without_match_data_cant_pass_the_form_rule(self):
         s = snap()

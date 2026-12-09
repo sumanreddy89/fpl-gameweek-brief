@@ -33,7 +33,7 @@ HIT = 4
 # From fpl_backtest.py pair_test on 2026/27: fitted after GW4-6 (0.709), checked after
 # GW7-9 (0.807 there, so this is on the cautious side). Re-run the backtest to update.
 ADJUSTMENT = 0.71
-# Proposed from the same test, not yet fixed (see the README):
+# From the same test; fpl_backtest.py prints what today's data would suggest next to these.
 NOISE_FLOOR = 3.0  # adjusted points: below this the preferred player scored more only 53-62% of the time
 HIT_MARGIN = 4.0  # adjusted points beyond each hit: there a hit paid for itself about 65-73% of the time
 POOL = 30  # incoming players considered per position, by projected points
@@ -196,10 +196,57 @@ def recommend(plans, free_transfers, cap):
                     "than the best plan with fewer hits).")
 
 
+def roll_then_next(team, pool, free, cap, locked=(), must_buy=()):
+    """What rolling is worth: no transfer now, then the best plan of up to two free transfers
+    next gameweek (one if only one will be free), scored over the same gameweeks. Prices and
+    projections are taken as they are today. Returns None if there's no next gameweek in the
+    horizon or the free transfers are unknown."""
+    if team.weeks < 2 or free is None:
+        return None
+    next_free = min(cap, free + 1)
+    later = Team(team.squad, team.bank, team.selling, team.players,
+                 {pid: weeks[1:] for pid, weeks in team.points.items()}, team.limits, team.club_limit)
+    found = search(later, pool, min(2, next_free), locked, must_buy)
+    found[((), ())] = later.base
+    outs, ins = max(found, key=lambda key: (round(sum(found[key]), 6), -len(key[1])))
+    gain = sum(found[(outs, ins)]) - sum(later.base)
+    return {"outs": outs, "ins": ins, "weekly": [team.base[0]] + found[(outs, ins)], "hits": 0,
+            "points_gain": round(gain, 1), "raw_gain": round(gain, 1),
+            "adjusted_gain": round(ADJUSTMENT * gain, 1), "free_next": next_free}
+
+
+DRIVERS = ("minutes", "points_per_match", "fixtures")
+
+
+def drivers(before, after):
+    """Split after - before, where each is minutes x points per match x fixtures, into the
+    part each factor contributes. Each factor is swapped in every possible order and its
+    effect averaged, so the parts always add up to the whole difference."""
+    def value(chosen):
+        out = 1.0
+        for name in DRIVERS:
+            out *= after[name] if name in chosen else before[name]
+        return out
+
+    parts = {}
+    for name in DRIVERS:
+        total = 0.0
+        for order in itertools.permutations(DRIVERS):
+            done = set(order[:order.index(name)])
+            total += value(done | {name}) - value(done)
+        parts[name] = round(total / 6, 1)
+    return parts
+
+
 def checks(src, team, outs, ins, squad_rows, last_gw):
     """What SKILL.md's rules would flag about this plan, for the agent to weigh."""
     notes = []
-    after = [p for p in team.squad if p not in outs] + list(ins)
+
+    def row(pid):
+        return {"name": team.players[pid]["web_name"], "club": team.players[pid]["team"], "pos": team.pos(pid)}
+
+    overlap = {r["name"]: mates for r, mates in snap.club_overlap(
+        [row(p) for p in team.squad], [row(p) for p in outs], [row(p) for p in ins])}
     recent_of = {r["id"]: r.get("recent") for r in squad_rows}
     for pid in outs:
         verdict = ((recent_of.get(pid) or {}).get("underlying_last_4") or {}).get("verdict") or ""
@@ -217,9 +264,10 @@ def checks(src, team, outs, ins, squad_rows, last_gw):
         if verdict and verdict.startswith("running hot"):
             notes.append(f"{e['web_name']} (in) is running hot: returns well above chances. "
                          "Don't buy on returns alone.")
-        mates = [team.players[p]["web_name"] for p in after if p != pid and team.players[p]["team"] == e["team"]]
+        mates = overlap.get(e["web_name"])
         if mates:
-            notes.append(f"{e['web_name']} (in) shares a club with {', '.join(mates)}: say why both are worth holding.")
+            notes.append(f"{e['web_name']} (in) adds to his club alongside {', '.join(mates)}: "
+                         "say why both are worth holding.")
         if e.get("status", "a") != "a":
             notes.append(f"{e['web_name']} (in) has an FPL flag: {e.get('news') or e['status']}.")
     return notes
@@ -338,6 +386,12 @@ def solve(args, src):
             seen.add(row["outs"])
             distinct.append(row)
     choice, why = recommend(distinct, free, cap)
+    waiting = roll_then_next(team, pool, free, cap, locked & set(squad), must_buy)
+    if choice is not None and waiting and waiting["adjusted_gain"] >= distinct[choice]["adjusted_gain"]:
+        why = (f"Roll: rolling now and making the best {len(waiting['ins'])}-transfer plan next gameweek "
+               f"scores {waiting['adjusted_gain']} adjusted, at least the {distinct[choice]['adjusted_gain']} "
+               "of the best plan now, and keeps the choice open until then.")
+        choice = None
     shown = distinct[:args.plans]
     if choice is not None and choice >= args.plans:
         shown.append(distinct[choice])
@@ -352,9 +406,16 @@ def solve(args, src):
             o = [p for p in outs if team.pos(p) == pos]
             i = [p for p in ins if team.pos(p) == pos]
             for a, b in zip(o, i):
-                pairs.append({"out": by_id[a]["web_name"], "in": by_id[b]["web_name"], "pos": pos,
-                              "selling_price": money(selling[a]), "price": money(by_id[b]["now_cost"]),
-                              "projected_out": project(a)["total"], "projected_in": project(b)["total"]})
+                parts = drivers(project.factors(a), project.factors(b))
+                move = {"out": by_id[a]["web_name"], "in": by_id[b]["web_name"], "pos": pos,
+                        "selling_price": money(selling[a]), "price": money(by_id[b]["now_cost"]),
+                        "projected_out": project(a)["total"], "projected_in": project(b)["total"],
+                        "gain_drivers": parts, "main_driver": max(parts, key=lambda k: abs(parts[k]))}
+                flagged = [f"{by_id[p]['web_name']} ({project(p)['availability']})"
+                           for p in (a, b) if project(p).get("availability")]
+                if flagged:
+                    move["minutes_include"] = flagged
+                pairs.append(move)
         spent = sum(by_id[p]["now_cost"] for p in ins) - sum(selling[p] for p in outs)
         next_free = None if free is None else min(cap, max(free - len(ins), 0) + 1)
         return {"transfers": pairs, "hits": row["hits"], "bank_after": money(bank - spent),
@@ -371,6 +432,14 @@ def solve(args, src):
     if free is not None and free >= cap:
         roll["note"] = f"{cap} transfers are banked, the most allowed: rolling wastes one."
     plans = [describe(r) for r in shown]
+    roll_then = None
+    if waiting:
+        roll_then = describe(waiting)
+        roll_then.pop("free_transfers_next_gw")
+        roll_then.update(made_in_gw=weeks[1], free_transfers_then=waiting["free_next"],
+                         note="Roll now, then these transfers next gameweek, all free. It assumes today's "
+                              "prices and projections, and plans made now get no credit for next "
+                              "week's free transfer, so this row leans towards rolling.")
     recommended = "roll" if choice is None else shown.index(distinct[choice]) + 1
     return {
         "team_id": args.team_id,
@@ -380,6 +449,7 @@ def solve(args, src):
         "squad_source": snapshot.get("squad_source"),
         "recommendation": {"plan": recommended, "why": why},
         "roll": roll,
+        "roll_then_next_gw": roll_then,
         "plans": plans,
         "plans_considered": len(found),
         "locked": [by_id[p]["web_name"] for p in sorted(locked)] or None,
@@ -390,7 +460,9 @@ def solve(args, src):
                        "source": "fpl_backtest.py pair_test: what a projected gain was worth in past gameweeks."},
         "warnings": warnings or None,
         "key": ("Plans are transfers made now, scored by the best valid XI each gameweek over the horizon, "
-                "without a captain. points_gain is projected XI points over roll; raw_gain takes off "
+                "without a captain. roll_then_next_gw is what rolling is worth: no transfer now and the "
+                "best free transfers next gameweek, over the same gameweeks. points_gain is projected "
+                "XI points over doing nothing; raw_gain takes off "
                 "4 per hit; adjusted_gain scales points_gain by the adjustment factor first, because "
                 "projected gains have run high. recommendation.plan is 'roll' or a plan number. These "
                 "are proposals: SKILL.md's rules decide, and rule_checks lists what they'd flag. "

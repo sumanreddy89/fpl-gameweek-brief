@@ -141,6 +141,45 @@ class Recommendation(unittest.TestCase):
         self.assertIn("waste", why)
 
 
+class Drivers(unittest.TestCase):
+    def test_parts_add_up_and_name_the_cause(self):
+        before = {"minutes": 0.5, "points_per_match": 4.0, "fixtures": 5.0}  # 10 points
+        after = {"minutes": 1.0, "points_per_match": 4.4, "fixtures": 5.0}  # 22 points
+        parts = solve.drivers(before, after)
+        self.assertAlmostEqual(sum(parts.values()), 12.0, delta=0.15)
+        self.assertEqual(parts["fixtures"], 0.0)
+        self.assertGreater(parts["minutes"], parts["points_per_match"])
+
+    def test_a_player_projected_at_zero(self):
+        parts = solve.drivers({"minutes": 0.0, "points_per_match": 0.0, "fixtures": 5.0},
+                              {"minutes": 1.0, "points_per_match": 4.0, "fixtures": 5.0})
+        self.assertAlmostEqual(sum(parts.values()), 20.0, delta=0.15)
+
+
+class RollThenNext(unittest.TestCase):
+    def test_waiting_makes_two_free_moves_next_week(self):
+        points = squad_points()
+        points[20] = ("FWD", [6.0, 6.0])
+        points[21] = ("MID", [5.0, 5.0])
+        t = team(list(range(1, 16)), points, bank=100)
+        row = solve.roll_then_next(t, [20, 21], free=1, cap=5)
+        self.assertEqual(sorted(row["ins"]), [20, 21])
+        self.assertEqual(row["weekly"][0], t.base[0])  # nothing changes this week
+        self.assertEqual(row["points_gain"], 7.0)  # +4 and +3, in the second week only
+        self.assertEqual(row["hits"], 0)
+
+    def test_one_free_transfer_next_week_means_one_move(self):
+        points = squad_points()
+        points[20] = ("FWD", [6.0, 6.0])
+        points[21] = ("MID", [5.0, 5.0])
+        t = team(list(range(1, 16)), points, bank=100)
+        self.assertEqual(len(solve.roll_then_next(t, [20, 21], free=0, cap=5)["ins"]), 1)
+
+    def test_nothing_to_wait_for_in_a_one_week_horizon(self):
+        t = team(list(range(1, 16)), {p: (pos, w[:1]) for p, (pos, w) in squad_points().items()})
+        self.assertIsNone(solve.roll_then_next(t, [], free=1, cap=5))
+
+
 class EndToEnd(unittest.TestCase):
     def run_solver(self, s, *extra):
         s.write()
@@ -164,6 +203,24 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater(best["raw_gain"], best["adjusted_gain"])
         self.assertEqual(out["recommendation"]["plan"], 1)
         self.assertIn("no match data", " ".join(best["rule_checks"]))
+
+    def test_each_move_says_what_drives_it_and_rolling_has_a_value(self):
+        out, _ = self.run_solver(self.scenario())
+        move = out["plans"][0]["transfers"][0]
+        self.assertEqual(set(move["gain_drivers"]), {"minutes", "points_per_match", "fixtures"})
+        self.assertAlmostEqual(sum(move["gain_drivers"].values()),
+                               move["projected_in"] - move["projected_out"], delta=0.3)
+        self.assertEqual(move["main_driver"], "points_per_match")  # same minutes, more xG
+        waiting = out["roll_then_next_gw"]
+        self.assertEqual(waiting["made_in_gw"], 11)
+        self.assertGreaterEqual(waiting["adjusted_gain"], 0)
+
+    def test_like_for_like_swap_inside_a_club_is_not_flagged(self):
+        # Player50 joins club 3, where Player13 (FWD) already plays with Player3 and Player8.
+        s = played_scenario(extra=[(50, 4, 3, 50)], xg={50: 0.9})
+        out, _ = self.run_solver(s, "--lock", "Player14,Player15")
+        plan = next(p for p in out["plans"] if [t["out"] for t in p["transfers"]] == ["Player13"])
+        self.assertFalse([c for c in plan["rule_checks"] or [] if "club" in c], plan["rule_checks"])
 
     def test_ignore_and_lock(self):
         out, _ = self.run_solver(self.scenario(), "--ignore", "Player50")

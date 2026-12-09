@@ -16,7 +16,10 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 
 **Transfer solver**
 - `fpl_solve.py` finds the transfers this gameweek that add the most projected XI points over the next five gameweeks (`--horizon`). It respects the bank at estimated selling prices, squad shape, the club limit, valid formations, free transfers up to the cap and −4 hits, and takes `--lock` and `--ignore` lists. It shows the best three plans and roll. Each plan has its raw and adjusted gain and what SKILL.md's rules would flag. It doesn't pick a captain and leaves chips alone.
-- The recommendation is roll unless the adjusted gain (projected gain × 0.71, less hits) is at least 3. A hit must add 4 more adjusted points per hit than the best plan with fewer hits. Both thresholds are provisional. A 1-gameweek horizon gives a warning.
+- The recommendation is roll unless the adjusted gain (projected gain × 0.71, less hits) is at least 3. A hit must add 4 more adjusted points per hit than the best plan with fewer hits. The backtest prints the values today's data would suggest next to these. A 1-gameweek horizon gives a warning.
+- Each transfer in a plan splits its projected difference into minutes, points per match and fixtures, and names the biggest (`main_driver`). It notes when FPL's flag or an override feeds the minutes.
+- `roll_then_next_gw` gives rolling a value: no transfer now, then the best one or two free transfers next gameweek, over the same gameweeks. If it scores at least the best plan now, the recommendation is to roll.
+- The same-club check (solver and renderer) fires only when a move raises the number of players from a club, or puts a second one from it into the same line. A like-for-like swap inside a club passes.
 - `--availability NAME=GW:PCT` on the snapshot and the solver: team news replaces FPL's flag in the projections, and the output lists who was overridden.
 - Backtest: a pair test (what a projected gain over 5 gameweeks turned into, by size of gain, fitted on the earlier dates and checked on the later ones), and a top 5 instead of a top 20 for goalkeepers.
 - README: the limits section says projections run about 13% high at the top and that the model's edge is in predicting minutes.

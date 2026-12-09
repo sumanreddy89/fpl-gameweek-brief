@@ -50,6 +50,7 @@ import tempfile
 from datetime import date
 
 import fpl_model as model
+import fpl_solve as solver
 import fpl_snapshot as snap
 from fpl_model import Season  # noqa: F401  (tests and callers build a Season from here)
 
@@ -238,7 +239,7 @@ def pair_buckets(pairs):
         if not part:
             continue
         out.append({
-            "predicted": f"{low}+" if high is None else f"{low}-{high}", "pairs": len(part),
+            "predicted": f"{low}+" if high is None else f"{low}-{high}", "from": low, "pairs": len(part),
             "mean_predicted": round(sum(d for d, _ in part) / len(part), 2),
             "mean_actual": round(sum(a for _, a in part) / len(part), 2),
             # how often the player the model preferred really scored more (a tie counts half)
@@ -247,6 +248,40 @@ def pair_buckets(pairs):
             "beat_4_pct": round(100 * sum(a > 4 for _, a in part) / len(part)),
         })
     return out
+
+
+RIGHT_PCT = 60  # a gain counts as more than noise when the preferred player scores more this often
+HIT_PAYS_PCT = 65  # a hit is worth it when the gain beats 4 this often (about two times in three)
+
+
+def solver_constants(factor, buckets):
+    """The values fpl_solve.py uses, next to the ones this data would suggest today.
+
+    noise_floor: the smallest predicted gain from which the preferred player scored more at
+    least RIGHT_PCT% of the time (in that range and every larger one), times the factor.
+    hit_margin: likewise where the gain beat 4 at least HIT_PAYS_PCT% of the time, times
+    the factor, less the 4 the hit costs."""
+    def first(key, pct):
+        start = None
+        for b in reversed(buckets):
+            if b[key] < pct:
+                break
+            start = b["from"]
+        return start
+
+    right, pays = first("right_pct", RIGHT_PCT), first("beat_4_pct", HIT_PAYS_PCT)
+    return {
+        "in_use": {"factor": solver.ADJUSTMENT, "noise_floor": solver.NOISE_FLOOR,
+                   "hit_margin_per_hit": solver.HIT_MARGIN},
+        "suggested_today": {
+            "factor": factor,
+            "noise_floor": None if right is None or factor is None else round(right * factor, 1),
+            "hit_margin_per_hit": None if pays is None or factor is None else round(pays * factor - solver.HIT, 1)},
+        "rules": f"factor: actual over predicted gain on every date. noise_floor: where the preferred "
+                 f"player scored more at least {RIGHT_PCT}% of the time. hit_margin_per_hit: where the "
+                 f"gain beat 4 at least {HIT_PAYS_PCT}% of the time, less the hit. Change the constants "
+                 "in fpl_solve.py by hand if these drift.",
+    }
 
 
 def pair_test(season, rows, horizon, name="model", top_n=None):
@@ -290,6 +325,7 @@ def pair_test(season, rows, horizon, name="model", top_n=None):
         "check": {"dates": [f"after GW{u}" for u in check_dates], "factor": factor(pooled(check_dates)),
                   "buckets": check},
         "all_dates": {"factor": factor(pooled(uptos)), "buckets": pair_buckets(pooled(uptos))},
+        "solver_constants": solver_constants(factor(pooled(uptos)), pair_buckets(pooled(uptos))),
         "note": "The two halves share some gameweeks (each date looks 5 ahead), so the check is "
                 "out of sample for the fitting dates, not for every match.",
     }

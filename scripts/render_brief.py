@@ -17,6 +17,8 @@ import json
 import re
 import sys
 
+import fpl_snapshot
+
 CONF = {"strong": ("Strong", 3), "lean": ("Lean", 2), "coin flip": ("Coin flip", 1)}
 VERDICT_CHIP = [("unlucky", "Unlucky", "luck"), ("poor form", "Poor form", "poor"),
                 ("running hot", "Running hot", "hot"), ("in line", "In line", "even"),
@@ -91,6 +93,10 @@ def check_transfers(snap, brief):
     unless the reason is a red flag (an injury or suspension outranks form)."""
     players = Players(snap)
     problems = []
+    moves = [(players.get(t.get("out")), players.get(t.get("in"))) for t in brief.get("transfers") or []]
+    known = [(o, i) for o, i in moves if o and i]
+    overlap = {row["name"]: mates for row, mates in fpl_snapshot.club_overlap(
+        snap.get("squad") or [], [o for o, _ in known], [i for _, i in known])}
     for t in brief.get("transfers") or []:
         label = f'{t.get("out")} → {t.get("in")}'
         reason = (t.get("reason") or "").lower()
@@ -98,8 +104,9 @@ def check_transfers(snap, brief):
             problems.append(f"{label}: no reason from the rules (red flag, poor form, clearly better).")
             continue
         incoming = players.get(t.get("in")) or {}
-        mates = [m for m in incoming.get("same_club_in_squad") or []
-                 if m.lower() != (t.get("out") or "").strip().lower()]
+        # Only a move that adds a player from a club, or a second one to a line, needs a reason;
+        # swapping one teammate for another doesn't.
+        mates = overlap.get(incoming.get("name"), [])
         if mates and not (t.get("same_club") or "").strip():
             problems.append(f"{label}: {t.get('in')} shares {incoming.get('club')}'s fixtures with "
                             f"{', '.join(mates)}, already in the squad. Say why both (same_club) "
