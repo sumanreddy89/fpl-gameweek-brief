@@ -156,7 +156,7 @@ class TransfersSection(unittest.TestCase):
         out["recommendation"]["best_by_size"] = {"1": 4.8, "2": 9.0}
         page = rb.render(snap(), {"transfers": [{"out": "Striker", "in": "Newboy", "reason": "red flag"},
                                                 {"out": "Middle", "in": "Keeper2", "reason": "red flag"}]}, out)
-        self.assertIn("Transfer 2 adds <b>+4.2</b> over the best 1-transfer plan (needs 3)", page)
+        self.assertIn("Transfer 2 adds <b>+4.2</b> over the best 1-transfer plan", page)
 
     def test_the_brief_price_line_wins_over_the_solver(self):
         page = rb.render(snap(), {"price_watch": [{"name": "Newboy", "text": "rises tonight."}]}, solve_output())

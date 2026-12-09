@@ -12,10 +12,10 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 - Last week is one line, followed by the outcomes strip. The track-record table moved to `fpl_outcomes.py`'s full report.
 - The solver's recommendation carries `best_by_size`, the best adjusted gain for each number of transfers. The page shows what a second transfer adds over the best smaller plan.
 - `render_brief.py` takes `--solve`, `--elite` and `--outcomes`, and no longer takes `--scorecard`. Sections with nothing to say are left out.
-- SKILL.md defines "clearly better" through the solver's adjusted gain. Team news can override the solver either way, and when it does it must be named. A second or later free transfer must add 3 adjusted points.
+- SKILL.md defines "clearly better" through the solver's adjusted gain. Team news can override the solver either way, and when it does it must be named.
 
 **Evals**
-- The eval data has finished-gameweek fixtures and live files in the API's full shape (per-fixture explain, expected goals and assists, the points broken down). The projections, solver and outcome scoring now run on it, with minutes and points unchanged. The fixture list runs to GW38, so the chip plan no longer reads missing fixtures as blanks. Three new graders cover the layout.
+- The eval data has finished-gameweek fixtures and live files in the API's full shape (per-fixture explain, expected goals and assists, the points broken down). The projections, solver and outcome scoring now run on it, with minutes and points unchanged. The fixture list runs to GW38, so the chip plan no longer reads missing fixtures as blanks. Three new graders cover the layout. Grader 03 asks for a bank sum on recommended transfers only. Grader 11 accepts a short chip list when the chip deadline is near. `evals/save_traces.py` keeps each run's trace next to its results.
 
 **Backtest**
 - `fpl_backtest.py` scores points predictions on gameweeks already played: every regular player's points from earlier gameweeks only, 1 to 5 weeks ahead, by mean absolute error, RMSE, bias and rank correlation. It scores the snapshot's `projected_horizon` heuristic (with form, points per game and minutes rebuilt as they stood at each deadline; the rebuild matches FPL's own figures exactly), two "last 4" averages, and "everyone scores 2" as a floor any model must beat. One request per gameweek (`event/<gw>/live/`), no per-player histories.

@@ -25,7 +25,14 @@ claude plugin eval
 
 `claude plugin eval --help` lists the options, such as running one case. Results land in `evals/results/<timestamp>/` as `aggregate-result.json` and a `report.html` you can open in a browser. The suite compares runs with and without the skill installed.
 
-Each case runs a real agent, so a full run costs money and takes several minutes. Each run's cost and duration are recorded in its `aggregate-result.json`. The run saved in `evals/results/` (10 Nov 2026) was stopped before every case finished.
+**Ask the owner before any run, with the expected cost.** Each case runs a real agent, so a full run costs money and takes several minutes. On 9 Dec 2026, three runs of each case without the no-skill comparison cost about $1.10 a run for the full brief, $0.55 for the midweek and league cases, and $0.22 for the missing-ID case. That comes to about $7.50 for all four cases, and roughly double with the default with-without comparison.
+
+Keep the traces, so a failed grader can be explained. Run with `--keep-temp`, then copy them next to the results:
+
+```bash
+claude plugin eval . --scaffold --keep-temp --no-publish
+python3 evals/save_traces.py evals/results/<run>/aggregate-result.json
+``` Each run's cost and duration are recorded in its `aggregate-result.json`. The run saved in `evals/results/` (10 Nov 2026) was stopped before every case finished.
 
 ## What they don't check
 

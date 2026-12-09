@@ -318,7 +318,7 @@ def render(snap, brief, solve=None, elite=None, outcomes=None):
             fewer = sizes.get(str(len(moves) - 1))
             if len(moves) > 1 and fewer is not None:
                 nums.append(f'Transfer {len(moves)} adds <b>{plan["adjusted_gain"] - fewer:+.1f}</b> over the best '
-                            f'{len(moves) - 1}-transfer plan (needs 3)')
+                            f'{len(moves) - 1}-transfer plan')
             a('<p class="nums">' + "".join(f"<span>{n}</span>" for n in nums) + "</p>")
 
         def names(ms):

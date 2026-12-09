@@ -554,7 +554,7 @@ def solve(args, src):
             "plan_adjusted_gain": considered["adjusted_gain"] if considered else None,
             "waiting_a_week_costs": waiting_costs,
             # The best adjusted gain for each number of transfers, so the brief can show what
-            # each extra transfer adds (it must add NOISE_FLOOR, or HIT_MARGIN with a hit).
+            # each extra transfer adds.
             "best_by_size": {str(n): g for n, g in sorted(best_by_size.items())},
         },
         "roll": roll,
