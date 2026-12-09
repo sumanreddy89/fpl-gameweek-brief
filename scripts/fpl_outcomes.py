@@ -108,7 +108,7 @@ def resolve(name, ids, by_id):
         if len(found) > 1:
             # Two of the same name: take the most-owned, the one a brief would mean.
             return max(found, key=lambda i: float(by_id[i].get("selected_by_percent") or 0))
-    raise Missing(f"'{name}' doesn't match a player")
+    raise Missing(f"'{name}' doesn't match a player (for a transfer in: one in the same position)")
 
 
 def armband(lineup, captain=None, vice=None):
@@ -167,7 +167,8 @@ def follow(call, base, history, started, by_id, pos, stats):
         lineup = [dict(p) for p in base]
         for out_name, in_name in call.get("transfers") or []:
             out = resolve(out_name, squad, by_id)
-            inn = resolve(in_name, [e for e in by_id if e not in squad], by_id)
+            # FPL swaps like for like, so the player bought is one in the same position.
+            inn = resolve(in_name, [e for e in by_id if e not in squad and pos[e] == pos[out]], by_id)
             for p in lineup:
                 if p["element"] == out:  # the new player takes the old one's place
                     p.update(element=inn, is_captain=False, is_vice_captain=False)

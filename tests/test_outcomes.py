@@ -167,7 +167,7 @@ class Rows(unittest.TestCase):
         # GW3: one free transfer (GW2's was used), so the second costs 4.
         r = self.s.run("--call", "GW3 · Captain: Player13 · Transfer: Player15 out, Player17 in; "
                                  "Player12 out, Player9 in")[3]
-        self.assertEqual(r["missing"][0], "followed: 'Player9' doesn't match a player")
+        self.assertTrue(r["missing"][0].startswith("followed: 'Player9' doesn't match a player"))
         r = self.s.run("--call", "GW3 · Captain: Player13 · Transfer: Player15 out, Player17 in; "
                                  "Player7 out, Player18 in")[3]
         self.assertEqual(r["called_hits"], 1)
@@ -188,6 +188,28 @@ class Rows(unittest.TestCase):
         self.assertEqual(r["decisions"], {"transfers": 0, "captain": 0, "lineup": 0, "chip": 2 + 2 + 2 + 7})
         self.assertEqual(r["execution"], {"transfers": True, "captain": True, "vice": True,
                                           "lineup": True, "chip": False})
+
+    def test_a_transfer_in_is_matched_in_the_out_players_position(self):
+        r = self.s.run("--call", "GW3 · Captain: Player13 · Transfer: Player12 out, Player17 in")[3]
+        self.assertIn("same position", r["missing"][0])  # a forward can't replace a midfielder
+        # Two players called Twin: the more-owned is a forward, but a defender is sold.
+        write = self.s.write
+
+        def renamed():
+            write()
+            path = os.path.join(self.s.dir, "bootstrap-static.json")
+            with open(path) as f:
+                boot = json.load(f)
+            for e in boot["elements"]:
+                if e["id"] in (17, 18):
+                    e.update(web_name="Twin", second_name="Twin",
+                             selected_by_percent="40.0" if e["id"] == 17 else "1.0")
+            with open(path, "w") as f:
+                json.dump(boot, f)
+        self.s.write = renamed
+        self.s.live[3] = stats(p18=(90, 9))
+        r = self.s.run("--call", "GW3 · Captain: Player13 · Transfer: Player5 out, Twin in")[3]
+        self.assertEqual(r["decisions"]["transfers"], 7)  # Player18, the defender: 9 for 2
 
     def test_a_wildcard_call_needs_the_whole_squad(self):
         r = self.s.run("--call", "GW3 · Captain: Player13 · Chip: Wildcard")[3]
