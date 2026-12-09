@@ -2,6 +2,12 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## Unreleased
+
+**Backtest**
+- `fpl_backtest.py` scores points predictions on gameweeks already played: every regular player's points from earlier gameweeks only, 1 to 5 weeks ahead, by mean absolute error, RMSE, bias and rank correlation. It scores the snapshot's `projected_horizon` heuristic (with form, points per game and minutes rebuilt as they stood at each deadline; the rebuild matches FPL's own figures exactly), two "last 4" averages, and "everyone scores 2" as a floor any model must beat. One request per gameweek (`event/<gw>/live/`), no per-player histories.
+- The shared fetcher can cache live responses on disk and pause between requests (`Source(cache_dir=..., pause=...)`).
+
 ## v1.4 (1 Dec 2026)
 
 **Transfer checks**
