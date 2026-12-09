@@ -14,6 +14,9 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 - The backtest adds the model and the tests it has to pass: the actual points of each model's top 20 per position over 5 gameweeks, calibration by tenth of prediction, scores for players who then played 60+ minutes, gameweeks won against each baseline, and a ship test (better rank correlation and RMSE than both baselines at every horizon, and better RMSE than "everyone scores 2"). On GW5–14 the model passed.
 - README: FPL's `ep_next` equals `form` this season, and its club strength fields are empty.
 
+**Solver replay (research)**
+- `fpl_replay.py` replays the solver at past deadlines on real managers' squads, banks, free transfers and selling prices, with projections from data before each deadline. It scores the plans on actual points against doing nothing and against what the managers really did. It reports rank groups separately, with standard errors clustered by manager. Responses are cached on disk. Nothing in the brief reads it.
+
 **Free transfers**
 - The estimate no longer adds a free transfer in a Wildcard or Free Hit week: the count carries over unchanged. Checked against 26 managers' histories (300 manager-weeks). Adding one overstated free transfers after every chip that was followed by a hit (5 weeks); the fixed estimate matches every hit paid.
 

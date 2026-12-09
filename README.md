@@ -61,6 +61,7 @@ fpl-gameweek-brief/
 │   ├── fpl_solve.py         # finds the transfers that add the most projected points
 │   ├── fpl_elite.py         # what the top managers owned, captained and played
 │   ├── fpl_outcomes.py      # is the brief working: outcome and cause per gameweek
+│   ├── fpl_replay.py        # research: the solver replayed on real managers' past squads
 │   ├── render_brief.py      # turns the agent's decisions into the brief page
 │   └── fpl_scorecard.py     # scores past calls against the real points
 ├── tests/                   # offline tests on invented data
@@ -177,12 +178,13 @@ The skill uses the open Agent Skills layout: a folder containing a `SKILL.md`. A
 ## Limits
 
 - **Recent transfers aren't visible.** FPL only publishes a squad after each deadline, so transfers made since the last one won't appear. Tell the agent your current 15 players, or share a screenshot of your Pick Team screen.
-- **Free transfers are an estimate,** based on the current rules (+1 each gameweek, a maximum of 5, and none used on Wildcard or Free Hit weeks). Check the number in the app.
+- **Free transfers are an estimate,** based on the current rules: +1 each gameweek and a maximum of 5. A Wildcard or Free Hit week neither uses one nor adds one. Check the number in the app.
 - **Selling prices are an estimate,** worked out from your public transfer log. Check the app if a move is tight on budget.
 - **Some sandboxes block the FPL site.** The skill falls back to a browser tool or to smaller endpoints when that happens. Price alerts and mini-league analysis need the scripts to reach the site.
 - **Price predictions are a guide.** FPL's predictor doesn't guarantee a price change.
 - **Projections run high at the top.** The players the model rates highest have scored about 13% less than it projected. That's why the solver discounts every gain before it recommends a move, and why a projection is never quoted as a forecast.
 - **The model is good at who plays, not at what they score.** Most of its edge comes from predicting minutes. Once a player is on the pitch for 60+ minutes, one week's points are close to luck, and no model here ranks them much better than chance. Trust it over five weeks, not one, and tell it team news it can't know with `--availability`.
+- **The solver helps a strong squad least.** Replayed on real managers' squads at past deadlines, its plans gained about what it predicted for managers ranked 100,000 to 2,000,000. For today's top 200 they lost points against doing nothing. For a squad that is already very strong, the solver's edge is small and can be negative. That group was also chosen in a way that favours doing nothing: they're at the top because the squads they had did well afterwards.
 
 ## Tests
 
