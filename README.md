@@ -39,6 +39,7 @@ Every brief includes:
 - **Chip timing and a price-change watch,** using FPL's own price predictor
 - **Mini-league insight:** who your rivals start and you don't, your differentials, and which players swung each gameweek in your small private leagues
 - **An after-deadline note,** when run on a schedule: who you want to score and to blank in each league
+- **A track record of past calls:** how each captain and transfer scored against the real points, plus a weekly check you can run of whether the brief is working (see [Is the brief working?](#is-the-brief-working))
 
 The skill only recommends. It never signs in to FPL or changes your team.
 
