@@ -164,6 +164,28 @@ class SolverConstants(unittest.TestCase):
         self.assertEqual(out["in_use"]["factor"], bt.solver.ADJUSTMENT)
 
 
+class PlanTest(unittest.TestCase):
+    def test_best_plan_takes_the_largest_gains_with_distinct_players(self):
+        pred = {"o1": 1, "o2": 2, "i1": 9, "i2": 5, "g": 0, "gi": 3}
+        squad = {"MID": ["o1", "o2"], "GK": ["g"]}
+        pool = {"MID": ["i1", "i2"], "GK": ["gi"]}
+        self.assertEqual(bt.best_plan(squad, pool, pred, 1), [("o1", "i1")])
+        # o2 -> i1 (7) is next, but i1 is taken; the two swaps left gain 3 each.
+        two = bt.best_plan(squad, pool, pred, 2)
+        self.assertEqual(two[0], ("o1", "i1"))
+        self.assertEqual(sum(pred[i] - pred[o] for o, i in two), 11)
+        self.assertIsNone(bt.best_plan(squad, {"MID": []}, pred, 1))
+
+    def test_plans_record_predicted_and_actual_gain_by_size(self):
+        keys = [(5, p) for p in range(40)]
+        pred = {k: 40 - k[1] for k in keys}  # player 0 is predicted best
+        actual = {k: 10.0 for k in keys}  # and nobody differs in fact
+        plans = bt.plans_by_size({5: {"MID": keys}}, pred, actual)
+        self.assertEqual(sorted(plans), [1, 2, 3])
+        self.assertTrue(all(p > 0 and a == 0 for size in plans.values() for p, a in size))
+        self.assertEqual(len(plans[1]), bt.PLAN_SQUADS)
+
+
 class EndToEnd(unittest.TestCase):
     def test_reads_saved_files_and_reports_every_model(self):
         boot, fixtures, live = make_data({1: {gw: gw % 3 for gw in range(1, GWS + 1)},

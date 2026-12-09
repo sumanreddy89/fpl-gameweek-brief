@@ -45,6 +45,7 @@ disk (one folder per day) and requests are spaced out. Standard library only.
 import argparse
 import json
 import os
+import statistics
 import sys
 import tempfile
 from datetime import date
@@ -331,6 +332,83 @@ def pair_test(season, rows, horizon, name="model", top_n=None):
     }
 
 
+PLAN_SQUAD = {"GK": 2, "DEF": 5, "MID": 5, "FWD": 3}
+PLAN_SIZES = (1, 2, 3)
+PLAN_SQUADS = 10  # mock squads per prediction date
+PLAN_FROM_RANK = 5  # mock squads hold players from this model rank down, so upgrades exist
+PLAN_STEP = 3  # every third player from there: squads like real ones, mostly from the top 30
+
+
+def best_plan(squad, pool, pred, size):
+    """The `size` swaps (same position, distinct players) with the largest predicted gains,
+    chosen greedily: the solver's best-of-many choice, without the budget."""
+    options = sorted(((pred[i] - pred[o], o, i) for pos, outs in squad.items()
+                      for o in outs for i in pool.get(pos, [])), reverse=True)
+    plan, used = [], set()
+    for gain, o, i in options:
+        if gain <= 0 or len(plan) == size:
+            break
+        if o not in used and i not in used:
+            plan.append((o, i))
+            used |= {o, i}
+    return plan if len(plan) == size else None
+
+
+def plans_by_size(by_date, pred, actual):
+    """by_date: {upto: {pos: keys}}. For each date, PLAN_SQUADS mock squads of regulars
+    (every PLAN_STEP-th in the model's order from PLAN_FROM_RANK, shifted by one per squad), and for each the best
+    plan of each size from the top solver.POOL per position. Predicted against actual gain,
+    summed over the plan's swaps."""
+    out = {}
+    for groups in by_date.values():
+        ordered = {pos: sorted(keys, key=lambda k: (-pred[k], k[1])) for pos, keys in groups.items()}
+        for n in range(PLAN_SQUADS):
+            squad = {}
+            for pos, keys in ordered.items():
+                picks = keys[PLAN_FROM_RANK + n::PLAN_STEP][:PLAN_SQUAD.get(pos, 0)]
+                if picks:
+                    squad[pos] = picks
+            pool = {pos: [k for k in keys if k not in squad.get(pos, [])][:solver.POOL]
+                    for pos, keys in ordered.items()}
+            for size in PLAN_SIZES:
+                plan = best_plan(squad, pool, pred, size)
+                if plan:
+                    out.setdefault(size, []).append((sum(pred[i] - pred[o] for o, i in plan),
+                                                     sum(actual[i] - actual[o] for o, i in plan)))
+    return out
+
+
+def plan_test(season, rows, horizon, name="model"):
+    """Does a plan of two or three swaps keep the factor a single swap has? The solver picks
+    the best plan of many, and a larger plan is picked from more combinations, so its
+    projected gain may run higher than one swap's. Budget is left out, so this measures
+    that choice alone; fpl_replay.py measures real plans on real squads."""
+    preds, actual = totals_over(rows, horizon)
+    pred = preds.get(name, {})
+    by_date = {}
+    for upto in sorted({u for u, _ in actual}):
+        by_date[upto] = by_position(season, [k for k in actual if k[0] == upto])
+    dated = {u: plans_by_size({u: g}, pred, actual) for u, g in by_date.items()}
+    out = {}
+    for size, plans in sorted(plans_by_size(by_date, pred, actual).items()):
+        total = sum(p for p, _ in plans)
+        # The mock squads on one date overlap, so dates are the independent units.
+        means = [sum(a for _, a in d[size]) / len(d[size]) for d in dated.values() if d.get(size)]
+        out[str(size)] = {
+            "plans": len(plans),
+            "mean_predicted": round(total / len(plans), 2),
+            "mean_actual": round(sum(a for _, a in plans) / len(plans), 2),
+            "factor": round(sum(a for _, a in plans) / total, 3) if total else None,
+            "beat_nothing_pct": round(100 * sum(a > 0 for _, a in plans) / len(plans)),
+            "actual_se_by_date": round(statistics.stdev(means) / len(means) ** 0.5, 2) if len(means) > 1 else None,
+        }
+    return {"by_plan_size": out, "in_use_factor": solver.ADJUSTMENT,
+            "note": f"{PLAN_SQUADS} mock squads per date, each of every {PLAN_STEP}rd regular "
+                    f"from model rank {PLAN_FROM_RANK + 1}; plans are the best swaps by projected gain, budget ignored. "
+                    "If the factor for 2 or 3 swaps is well below the one for 1, the solver's "
+                    "adjusted gain flatters bigger plans."}
+
+
 def head_to_head(rows, name, rivals, horizon, rank=True):
     """In how many predicted gameweeks `name` beat each rival, by RMSE and by rank correlation."""
     by = {}
@@ -426,6 +504,7 @@ def backtest(season, models=None, horizon=HORIZON, first_gw=WINDOW + 1):
     extra = {"decision_test": decision_test(season, rows, ranked_models, horizon)}
     if "model" in models:
         extra["pair_test"] = pair_test(season, rows, horizon)
+        extra["plan_test"] = plan_test(season, rows, horizon)
     candidates = [m for m in ("model", "heuristic") if m in models]
     extra["gameweeks_won"] = {
         m: {**head_to_head(rows, m, [b for b in BASELINES if b in models], horizon),
@@ -477,6 +556,7 @@ def build(args, src):
         "models": report,
         "decision_test": extra["decision_test"],
         "pair_test": extra.get("pair_test"),
+        "plan_test": extra.get("plan_test"),
         "gameweeks_won": extra["gameweeks_won"],
         "reference": "everyone_scores_2 predicts 2 points a match for every player. It can't tell "
                      "players apart, so a model that doesn't beat it adds nothing. It has no rank "
