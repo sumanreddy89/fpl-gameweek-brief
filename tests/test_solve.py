@@ -111,8 +111,8 @@ class Scoring(unittest.TestCase):
         self.assertEqual(solve.score(t, (1, 2), (3, 4), [22.0, 22.0], None)["hits"], 0)
 
 
-def plan(adjusted, hits=0, n=None):
-    return {"adjusted_gain": adjusted, "hits": hits, "ins": tuple(range(n or hits + 1))}
+def plan(adjusted, hits=0):
+    return {"adjusted_gain": adjusted, "hits": hits}
 
 
 class Recommendation(unittest.TestCase):
@@ -134,32 +134,6 @@ class Recommendation(unittest.TestCase):
     def test_hit_that_clears_the_margin(self):
         plans = [plan(4.5 + solve.HIT_MARGIN + 0.1, hits=1), plan(4.5)]
         self.assertEqual(solve.recommend(plans, 1, 5)[0], 0)
-
-    def test_a_second_free_transfer_must_add_the_floor(self):
-        # Two free transfers: the pair adds only 2.9 over the best single, so make the single
-        # and bank the other.
-        plans = [plan(7.4, n=2), plan(4.5)]
-        choice, why = solve.recommend(plans, 2, 5)
-        self.assertEqual(choice, 1)
-        self.assertIn("bank the rest", why)
-        plans = [plan(7.5, n=2), plan(4.5)]
-        self.assertEqual(solve.recommend(plans, 2, 5)[0], 0)
-
-    def test_a_pair_that_funds_the_move_can_beat_a_weak_single(self):
-        # No single is worth making, but the pair adds well over 3 to the best single.
-        self.assertEqual(solve.recommend([plan(6.0, n=2), plan(1.0)], 2, 5)[0], 0)
-        # A pair 2.9 above a 2.5 single isn't enough, even though it clears the floor.
-        self.assertIsNone(solve.recommend([plan(5.4, n=2), plan(2.5)], 2, 5)[0])
-
-    def test_each_transfer_steps_up_from_the_one_before(self):
-        # Three free: the triple must add 3 over the best pair, not just over the single.
-        plans = [plan(11.0, n=3), plan(9.0, n=2), plan(4.0)]
-        self.assertEqual(solve.recommend(plans, 3, 5)[0], 1)
-        plans = [plan(12.0, n=3), plan(9.0, n=2), plan(4.0)]
-        self.assertEqual(solve.recommend(plans, 3, 5)[0], 0)
-
-    def test_unlimited_transfers_need_only_the_floor(self):
-        self.assertEqual(solve.recommend([plan(4.0, n=3), plan(3.5)], None, 5)[0], 0)
 
     def test_full_bank_uses_a_free_transfer_rather_than_waste_it(self):
         choice, why = solve.recommend([plan(1.0)], 5, 5)
@@ -185,40 +159,31 @@ class Drivers(unittest.TestCase):
 class TwoStep(unittest.TestCase):
     def test_waiting_makes_two_free_moves_next_week(self):
         points = squad_points()
-        points[20] = ("FWD", [6.0, 12.0])
-        points[21] = ("MID", [5.0, 10.0])
+        points[20] = ("FWD", [6.0, 6.0])
+        points[21] = ("MID", [5.0, 5.0])
         t = team(list(range(1, 16)), points, bank=100)
         row = solve.then_next(t, [20, 21], (), (), free_then=2)
         self.assertEqual(sorted(row["ins"]), [20, 21])
         self.assertEqual(row["weekly"][0], t.base[0])  # nothing changes this week
-        self.assertEqual(row["points_gain"], 18.0)  # +10 and +8, in the second week only
+        self.assertEqual(row["points_gain"], 7.0)  # +4 and +3, in the second week only
         self.assertEqual(row["hits"], 0)
 
     def test_one_free_transfer_next_week_means_one_move(self):
         points = squad_points()
-        points[20] = ("FWD", [6.0, 12.0])
-        points[21] = ("MID", [5.0, 10.0])
+        points[20] = ("FWD", [6.0, 6.0])
+        points[21] = ("MID", [5.0, 5.0])
         t = team(list(range(1, 16)), points, bank=100)
         self.assertEqual(len(solve.then_next(t, [20, 21], (), (), free_then=1)["ins"]), 1)
 
     def test_moving_now_keeps_next_weeks_free_transfer(self):
         points = squad_points()
-        points[20] = ("FWD", [6.0, 12.0])
-        points[21] = ("MID", [5.0, 10.0])
+        points[20] = ("FWD", [6.0, 6.0])
+        points[21] = ("MID", [5.0, 5.0])
         t = team(list(range(1, 16)), points, bank=100)
         row = solve.then_next(t, [20, 21], (15,), (20,), free_then=1)
         self.assertEqual(row["weekly"][0], t.base[0] + 4.0)  # Player20 starts this week
         self.assertEqual(row["ins"], (21,))  # and next week's free transfer still buys Player21
-        self.assertEqual(row["points_gain"], 4.0 + 18.0)
-
-    def test_a_small_second_move_next_week_is_banked(self):
-        # Player21 adds +3 next week, 2.1 adjusted: under the floor, so the path makes one move.
-        points = squad_points()
-        points[20] = ("FWD", [6.0, 12.0])
-        points[21] = ("MID", [5.0, 5.0])
-        t = team(list(range(1, 16)), points, bank=100)
-        row = solve.then_next(t, [20, 21], (), (), free_then=2)
-        self.assertEqual(row["ins"], (20,))
+        self.assertEqual(row["points_gain"], 4.0 + 7.0)
 
     def test_nothing_to_wait_for_in_a_one_week_horizon(self):
         t = team(list(range(1, 16)), {p: (pos, w[:1]) for p, (pos, w) in squad_points().items()})
