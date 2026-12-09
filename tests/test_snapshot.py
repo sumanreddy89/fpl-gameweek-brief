@@ -256,6 +256,33 @@ class SellingPrice(unittest.TestCase):
         self.assertEqual(fpl.purchase_prices([1], set(), by_id, log, set()), {1: 66})
 
 
+class DiskCache(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_a_second_run_reads_the_cache_instead_of_fetching(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b'{"n": 1}')) as call:
+            fpl.Source(cache_dir=self.dir).get("event/3/live/")
+            self.assertEqual(fpl.Source(cache_dir=self.dir).get("event/3/live/"), {"n": 1})
+        self.assertEqual(call.call_count, 1)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "event_3_live.json")))
+
+    def test_pauses_between_requests_but_not_before_the_first(self):
+        responses = [io.BytesIO(b"{}") for _ in range(3)]
+        with mock.patch("urllib.request.urlopen", side_effect=responses), \
+                mock.patch("time.sleep") as sleep:
+            src = fpl.Source(pause=0.5)
+            for path in ("a/", "b/", "a/", "c/"):
+                src.get(path)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_query_strings_make_plain_file_names(self):
+        self.assertEqual(fpl.saved_name("leagues-classic/314/standings/?page_standings=2"),
+                         "leagues-classic_314_standings_page_standings_2.json")
+        self.assertEqual(fpl.saved_name("entry/7/history/"), "entry_7_history.json")
+
+
 class FreeTransfers(unittest.TestCase):
     def test_banks_up_to_the_cap(self):
         history = {"current": [], "chips": []}
