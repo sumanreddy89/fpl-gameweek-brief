@@ -2,7 +2,7 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
-## Unreleased
+## v1.5.1 (9 Dec 2026)
 
 **Docs**
 - The README example image and `examples/brief.json` show the deadline in London time (18:30) instead of the author's local time. Only the image's heading was re-rendered; the rest is unchanged.
