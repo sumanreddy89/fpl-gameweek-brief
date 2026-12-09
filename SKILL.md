@@ -113,7 +113,7 @@ Keep it short enough to read on a phone. Use these sections, in this order. Leav
 2. What to do: transfer or roll, captain, vice and chip, each with a confidence and a one-line reason
 3. Your team: the XI by position (the renderer draws a pitch) and the bench in order, with each flag on its player (a short tag, then one sentence under the pitch)
 4. Transfers: the move with its reason, bank sums and the solver's numbers, the roll-or-move paths, then one line each for form (only players whose returns and chances disagree) and price watch
-5. Also this week: one short line each for chips and the top managers, and mini-leagues if any. Show the chip plan, which week each chip goes in, when a chip is due within two weeks or the chip deadline is six gameweeks away or fewer with a chip unused; warn if more chips are left than gameweeks
+5. Also this week: one short line each for chips and the top managers, and mini-leagues if any. Show the chip plan (which week each chip goes in, as a list or table) only when a chip is due within two weeks or the chip deadline is six gameweeks away or fewer with a chip unused, and then warn if more chips are left than gameweeks. Otherwise the provisional weeks from Step 3 fit in the one line, for example: "All four left to GW38; provisionally Triple Captain GW32, Free Hit GW34, Bench Boost GW36."
 6. Last week: one line on the captain and the blanks, then the strip (this gameweek's percentile, the last 5, advice value)
 7. Confidence and sources, with dates
 
