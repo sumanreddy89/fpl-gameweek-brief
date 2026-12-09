@@ -2,6 +2,11 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## Unreleased
+
+**Docs**
+- README: "What you get" lists the track record of past calls and the weekly check of whether the brief is working.
+
 ## v1.5 (9 Dec 2026)
 
 **Fixes**
