@@ -2,7 +2,7 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
-## Unreleased
+## v1.5 (9 Dec 2026)
 
 **Fixes**
 - Free transfers were overstated by one after a Wildcard or Free Hit. The estimate added a free transfer in the chip week, but FPL carries the count over unchanged. This affects managers in the gameweek after one of those chips, and every week after it until their transfers fall back to 1 or reach the cap. The brief could call a second transfer free when it costs 4 points. Checked against 26 managers' public histories: the old estimate was too high in all 5 weeks where a hit followed a chip, and the fixed one matches the hits paid in all 300 manager-weeks.
