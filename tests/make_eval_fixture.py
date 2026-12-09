@@ -166,7 +166,9 @@ def main(out):
              "entry_rank": 3, "entry_last_rank": 2},
             {"id": 314, "name": "Overall", "league_type": "s", "rank_count": 9000000}]},
     }
-    current = [{"event": g, "event_transfers": 1,
+    # One transfer a week, except a roll in the last gameweek, so two are free now (the
+    # midweek-transfer eval's manager has "another free transfer" after making one).
+    current = [{"event": g, "event_transfers": 0 if g == NEXT_GW - 1 else 1,
                 "event_transfers_cost": 0, "points": 50, "total_points": 50 * g, "rank": 400000,
                 "bank": 15, "value": 1012} for g in range(1, NEXT_GW)]
     files[f"entry_{TEAM}_history"] = {"current": current,
