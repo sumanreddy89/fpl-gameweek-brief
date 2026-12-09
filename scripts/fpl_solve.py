@@ -10,8 +10,9 @@ Projected gains run high, and a solver picks the largest, so every plan also sho
 adjusted gain: the projected points gain times ADJUSTMENT, less any hit. ADJUSTMENT is
 what one projected point of gain has been worth in fpl_backtest.py's pair test. The
 recommendation answers two questions. Is a move worth making at all? Only if the best
-plan's adjusted gain is at least NOISE_FLOOR (a plan with a hit also needs HIT_MARGIN
-more per hit). If so, now or next week? Moving now, then using next week's free
+plan's adjusted gain is at least NOISE_FLOOR, and every further transfer must add
+NOISE_FLOOR over the best plan with one fewer (HIT_MARGIN if it costs a hit); otherwise
+the smaller plan is recommended and the rest banked. If so, now or next week? Moving now, then using next week's free
 transfers, is compared with rolling, then using them next week; moving wins if it is
 ahead by more than TIMING_TIE. ROLL_RULE switches back to the old rule, which applied
 the noise floor to that timing gap and so almost never moved at 1 free transfer.
@@ -168,33 +169,53 @@ def recommend(plans, free_transfers, cap):
     """Index of the recommended plan in `plans` (best adjusted gain first), or None to roll,
     and why.
 
-    A plan without a hit must reach NOISE_FLOOR. A plan with hits must also beat the best
-    plan with fewer hits that qualified (rolling counts as 0) by HIT_MARGIN for every
-    extra hit: a hit is judged on what the extra transfers add, not against rolling."""
+    Every transfer must earn its place. The first must reach NOISE_FLOOR. Each further free
+    transfer must add NOISE_FLOOR over the best plan with one transfer fewer, and each
+    transfer that costs a hit must add HIT_MARGIN; otherwise the smaller plan is
+    recommended and the rest banked. Rolling counts as 0. A plan is also judged against the
+    plan chosen so far, so a step that only catches up with a weak smaller plan isn't
+    enough. With unlimited transfers only the floor applies."""
+    def size(plan):
+        return len(plan.get("ins") or ()) or plan["hits"] + 1
+
+    def step(n):
+        if free_transfers is None:
+            return 0.0
+        return HIT_MARGIN if n > free_transfers else NOISE_FLOOR
+
     best_at = {}
     for i, plan in enumerate(plans):
-        best_at.setdefault(plan["hits"], i)
-    choice, gain, hits = None, 0.0, 0
-    for level in sorted(best_at):
-        i = best_at[level]
-        plan = plans[i]
+        best_at.setdefault(size(plan), i)
+    best_gain = {0: 0.0, **{n: plans[i]["adjusted_gain"] for n, i in best_at.items()}}
+    choice, gain, chosen_n = None, 0.0, 0
+    turned_down = []
+    for n in sorted(best_at):
+        plan = plans[best_at[n]]
         if plan["adjusted_gain"] < NOISE_FLOOR:
             continue
-        if level and plan["adjusted_gain"] - gain < HIT_MARGIN * (level - hits):
+        over_smaller = plan["adjusted_gain"] - best_gain.get(n - 1, 0.0)
+        over_chosen = plan["adjusted_gain"] - gain
+        if n > 1 and (over_smaller < step(n) or over_chosen < sum(step(k) for k in range(chosen_n + 1, n + 1))):
+            if plan["adjusted_gain"] > gain:
+                turned_down.append((n, plan))
             continue
-        choice, gain, hits = i, plan["adjusted_gain"], level
+        choice, gain, chosen_n = best_at[n], plan["adjusted_gain"], n
     if choice is not None:
         plan = plans[choice]
         why = f"Adjusted gain {plan['adjusted_gain']} is above the noise floor of {NOISE_FLOOR}."
+        if chosen_n > 1:
+            why += (f" Each of its {chosen_n} transfers adds at least {NOISE_FLOOR} (or {HIT_MARGIN} "
+                    "for one that costs a hit) over the best plan with one fewer.")
         if plan["hits"]:
             why = (f"Adjusted gain {plan['adjusted_gain']} after {plan['hits']} hit(s): the extra transfers "
                    f"add at least {HIT_MARGIN} per hit over the best plan with fewer hits.")
-        rejected = [plans[i] for lvl, i in best_at.items() if lvl > plan["hits"]
-                    and plans[i]["adjusted_gain"] > plan["adjusted_gain"]]
-        if rejected:
-            top = max(rejected, key=lambda p: p["adjusted_gain"])
-            why += (f" A plan with {top['hits']} hit(s) scores {top['adjusted_gain']}, but that's less than "
-                    f"{HIT_MARGIN} per extra hit above this one.")
+        later = [(n, p) for n, p in turned_down if n > chosen_n]
+        if later:
+            n, top = max(later, key=lambda t: t[1]["adjusted_gain"])
+            need = "a hit needs " + str(HIT_MARGIN) if n > (free_transfers or n) else "each extra transfer needs " + str(NOISE_FLOOR)
+            why += (f" A plan with {n} transfers scores {top['adjusted_gain']}"
+                    + (f" ({top['hits']} hit(s))" if top["hits"] else "")
+                    + f", but {need} over the best plan with one fewer, so bank the rest.")
         return choice, why
     if free_transfers is not None and free_transfers >= cap:
         free = [i for i, p in enumerate(plans) if not p["hits"] and p["adjusted_gain"] > 0]
@@ -204,13 +225,13 @@ def recommend(plans, free_transfers, cap):
     best = plans[0]["adjusted_gain"] if plans else None
     return None, ("Roll: no plan's adjusted gain"
                   + (f" (best {best})" if best is not None else "")
-                  + f" is clearly above noise (needs {NOISE_FLOOR}, and {HIT_MARGIN} more per hit "
-                    "than the best plan with fewer hits).")
+                  + f" is clearly above noise (needs {NOISE_FLOOR}; each further transfer must add "
+                    f"{NOISE_FLOOR}, or {HIT_MARGIN} if it costs a hit, over the best plan with one fewer).")
 
 
 def then_next(team, pool, outs, ins, free_then, hits=0, locked=(), must_buy=()):
-    """A plan now (outs -> ins; none at all to roll), then the best plan of up to two free
-    transfers next gameweek, scored over the same gameweeks against doing nothing. Rolling
+    """A plan now (outs -> ins; none at all to roll), then the plan of up to two free
+    transfers next gameweek that recommend's rule would pick, scored over the same gameweeks against doing nothing. Rolling
     and moving now are compared this way, so each gets the free transfers it leaves for
     next week. Prices and projections are taken as they are today. Returns None if the
     horizon has no next gameweek or the free transfers are unknown."""
@@ -224,7 +245,21 @@ def then_next(team, pool, outs, ins, free_then, hits=0, locked=(), must_buy=()):
     found = search(later, [p for p in pool if p not in squad], min(2, free_then),
                    set(locked) & set(squad), set(must_buy) - set(squad))
     found[((), ())] = later.base
-    next_outs, next_ins = max(found, key=lambda key: (round(sum(found[key]), 6), -len(key[1])))
+    # Next week's plan follows the same rule as this week's: each transfer must add the
+    # noise floor over the best plan with one fewer, so a path isn't credited with a
+    # transfer the solver would then bank.
+    best = {}
+    for key, weeks in found.items():
+        n = len(key[1])
+        if n not in best or round(sum(weeks), 6) > round(sum(found[best[n]]), 6):
+            best[n] = key
+    adjusted = {n: ADJUSTMENT * (sum(found[k]) - sum(later.base)) for n, k in best.items()}
+    chosen = 0
+    for n in sorted(k for k in best if k):
+        if adjusted[n] >= NOISE_FLOOR and adjusted[n] - adjusted.get(n - 1, 0.0) >= NOISE_FLOOR \
+                and adjusted[n] - adjusted[chosen] >= NOISE_FLOOR * (n - chosen):
+            chosen = n
+    next_outs, next_ins = best[chosen]
     weekly = [team.weekly(squad)[0]] + found[(next_outs, next_ins)]
     gain = sum(weekly) - sum(team.base)
     return {"outs": next_outs, "ins": next_ins, "weekly": weekly, "hits": hits,
