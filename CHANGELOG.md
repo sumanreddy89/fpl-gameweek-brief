@@ -2,6 +2,16 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## v1.5 (9 Dec 2026)
+
+**Fixes**
+- Free transfers were overstated by one after a Wildcard or Free Hit. The estimate added a free transfer in the chip week, but FPL carries the count over unchanged. This affects managers in the gameweek after one of those chips, and every week after it until their transfers fall back to 1 or reach the cap. The brief could call a second transfer free when it costs 4 points. Checked against 26 managers' public histories: the old estimate was too high in all 5 weeks where a hit followed a chip, and the fixed one matches the hits paid in all 300 manager-weeks.
+
+**Is the brief working?**
+- `fpl_outcomes.py` prints one JSON line per gameweek. Each line has the outcome (points after hits; gameweek and overall rank and percentile; against the gameweek average, and the top managers' average when recorded) and the cause (Actual, Did nothing, Followed, the advice value split by decision, the execution gap, and whether each decision was followed). `--summary` adds the rolling percentile, before and after the brief with sample sizes and a strict rule for calling a gap, totals by decision and version, and a strip for the brief. Calls come from arguments or a file; nothing is stored.
+- Call lines can now record the vice-captain, every transfer, hits, chip, XI and bench, and the repo version (`--record` adds it, and prints the line when there's no file). Older lines still read.
+- The snapshot's API reader can cache responses on disk and pause between requests. Both are off unless a script asks for them; the brief's data and choices are unchanged.
+
 ## v1.4 (1 Dec 2026)
 
 **Transfer checks**

@@ -52,22 +52,46 @@ class NotFound(FetchError):
     """The endpoint does not exist (404, or no saved file for it)."""
 
 
-class Source:
-    """Fetches an endpoint from the live API, or from saved JSON files."""
+def saved_name(path):
+    """The file name an endpoint is saved under: entry/1/history/ -> entry_1_history.json."""
+    return re.sub(r"[/?=&]+", "_", path.strip("/")).strip("_") + ".json"
 
-    def __init__(self, data_dir=None):
+
+class Source:
+    """Fetches an endpoint from the live API, or from saved JSON files.
+
+    With cache_dir, each live response is also written there under the same name a
+    data_dir uses, and read back instead of fetched again, so a re-run or a later script
+    doesn't ask FPL twice. pause is the wait in seconds before each live request."""
+
+    def __init__(self, data_dir=None, cache_dir=None, pause=0.0):
         self.data_dir = data_dir
+        self.cache_dir = cache_dir
+        self.pause = pause
+        self.fetched = 0
         self.cache = {}
 
     def get(self, path):
         if path not in self.cache:
-            self.cache[path] = self._read_file(path) if self.data_dir else self._fetch(path)
+            if self.data_dir:
+                self.cache[path] = self._read_file(self.data_dir, path)
+            elif self.cache_dir and os.path.exists(os.path.join(self.cache_dir, saved_name(path))):
+                self.cache[path] = self._read_file(self.cache_dir, path)
+            else:
+                if self.pause and self.fetched:
+                    time.sleep(self.pause)
+                self.fetched += 1
+                self.cache[path] = self._fetch(path)
+                if self.cache_dir:
+                    os.makedirs(self.cache_dir, exist_ok=True)
+                    with open(os.path.join(self.cache_dir, saved_name(path)), "w", encoding="utf-8") as f:
+                        json.dump(self.cache[path], f)
         return self.cache[path]
 
-    def _read_file(self, path):
-        name = path.strip("/").replace("/", "_") + ".json"
+    @staticmethod
+    def _read_file(folder, path):
         try:
-            with open(os.path.join(self.data_dir, name), encoding="utf-8") as f:
+            with open(os.path.join(folder, saved_name(path)), encoding="utf-8") as f:
                 return json.load(f)
         except FileNotFoundError:
             raise NotFound(f"No saved file for {path}.") from None
@@ -348,15 +372,18 @@ def replaceable_by(candidate, squad_ids, by_id, selling, bank, club_counts, club
 
 
 def estimate_free_transfers(history, started_event, next_gw, cap=DEFAULT_MAX_FREE_TRANSFERS):
-    """Replay the season under current rules: +1 per gameweek, capped,
-    transfers on Wildcard/Free Hit weeks don't use any. An estimate only."""
+    """Replay the season under current rules: +1 per gameweek, capped. A Wildcard or
+    Free Hit week neither uses free transfers nor adds one: the count carries over
+    unchanged. (Checked against 26 managers' hits: treating a chip week as +1 overstated
+    free transfers after every chip that was followed by a hit.) An estimate only."""
     chip_weeks = {c["event"] for c in history.get("chips", [])
                   if c["name"] in ("wildcard", "freehit")}
     made = {c["event"]: c["event_transfers"] for c in history.get("current", [])}
     ft = 1  # available for the gameweek after the one you joined in
     for gw in range(started_event + 1, next_gw):
-        used = 0 if gw in chip_weeks else made.get(gw, 0)
-        ft = max(1, min(cap, ft - used + 1))
+        if gw in chip_weeks:
+            continue
+        ft = max(1, min(cap, ft - made.get(gw, 0) + 1))
     return ft
 
 

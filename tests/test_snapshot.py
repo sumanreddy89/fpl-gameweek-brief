@@ -256,15 +256,60 @@ class SellingPrice(unittest.TestCase):
         self.assertEqual(fpl.purchase_prices([1], set(), by_id, log, set()), {1: 66})
 
 
+class DiskCache(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_a_second_run_reads_the_cache_instead_of_fetching(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(b'{"n": 1}')) as call:
+            fpl.Source(cache_dir=self.dir).get("event/3/live/")
+            self.assertEqual(fpl.Source(cache_dir=self.dir).get("event/3/live/"), {"n": 1})
+        self.assertEqual(call.call_count, 1)
+        self.assertTrue(os.path.exists(os.path.join(self.dir, "event_3_live.json")))
+
+    def test_pauses_between_requests_but_not_before_the_first(self):
+        responses = [io.BytesIO(b"{}") for _ in range(3)]
+        with mock.patch("urllib.request.urlopen", side_effect=responses), \
+                mock.patch("time.sleep") as sleep:
+            src = fpl.Source(pause=0.5)
+            for path in ("a/", "b/", "a/", "c/"):
+                src.get(path)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_query_strings_make_plain_file_names(self):
+        self.assertEqual(fpl.saved_name("leagues-classic/314/standings/?page_standings=2"),
+                         "leagues-classic_314_standings_page_standings_2.json")
+        self.assertEqual(fpl.saved_name("entry/7/history/"), "entry_7_history.json")
+
+
 class FreeTransfers(unittest.TestCase):
     def test_banks_up_to_the_cap(self):
         history = {"current": [], "chips": []}
         self.assertEqual(fpl.estimate_free_transfers(history, 1, 20), 5)
 
-    def test_free_hit_week_uses_none(self):
+    def test_a_chip_week_neither_uses_nor_adds_one(self):
+        # 1 at GW2, 2 at GW3; the Free Hit in GW3 keeps it at 2 for GW4; 3 for GW5.
         history = {"current": [{"event": 3, "event_transfers": 9}],
                    "chips": [{"name": "freehit", "event": 3}]}
-        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 4)
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 3)
+
+    def test_a_hit_after_a_free_hit(self):
+        # Invented, shaped like the replay's managers: 2 free at GW3, both used, a Free Hit
+        # in GW4, then two transfers in GW5 that cost 4. Only one was free, as the estimate
+        # says; adding one for the chip week would have said two, and called the hit free.
+        history = {"current": [{"event": 2, "event_transfers": 0}, {"event": 3, "event_transfers": 2},
+                               {"event": 4, "event_transfers": 0},
+                               {"event": 5, "event_transfers": 2, "event_transfers_cost": 4}],
+                   "chips": [{"name": "freehit", "event": 4}]}
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 3), 2)
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 1)
+
+    def test_a_wildcard_week_carries_the_count_over(self):
+        # 3 banked at GW4, Wildcard in GW4: still 3 at GW5, not 4.
+        history = {"current": [], "chips": [{"name": "wildcard", "event": 4}]}
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 4), 3)
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 3)
 
     def test_hits_floor_at_one(self):
         history = {"current": [{"event": 2, "event_transfers": 5}], "chips": []}
