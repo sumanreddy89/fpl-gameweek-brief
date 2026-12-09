@@ -1,7 +1,7 @@
 {
   "_about": "Example of the decisions file the agent writes for scripts/render_brief.py. Every field is optional. Numbers such as fixtures, form and xGI come from the snapshot, so don't repeat them here. Confidence is one of: strong, lean, coin flip. Each transfer names its reason from the rules in SKILL.md: red flag, poor form or clearly better.",
-  "deadline_local": "Fri 27 Nov · 20:30 Tallinn",
-  "written_note": "Written Thu 26 Nov, 21:15 Tallinn. Squad as locked at the GW11 deadline.",
+  "deadline_local": "Fri 27 Nov · 18:30 London",
+  "written_note": "Written Thu 26 Nov, 19:15 London. Squad as locked at the GW11 deadline.",
   "headline": "Roll the transfer: nobody is flagged and no move clears the bar. Keep Haaland as captain despite last week's blank.",
   "roll": "Roll: you'd have 2 free transfers next week. Optional move below if you want it.",
   "roll_confidence": "lean",
