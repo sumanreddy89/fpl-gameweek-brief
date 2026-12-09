@@ -35,6 +35,7 @@ HIT = 4
 ADJUSTMENT = 0.71
 # From the same test; fpl_backtest.py prints what today's data would suggest next to these.
 NOISE_FLOOR = 3.0  # adjusted points: below this the preferred player scored more only 53-62% of the time
+PRICE_NEAR = 95  # % of the way to a price change, as fpl_daily's alerts use
 HIT_MARGIN = 5.0  # adjusted points beyond each hit: from there a hit paid for itself at least 65% of the time
 POOL = 30  # incoming players considered per position, by projected points
 BEAM = 60  # plans of k transfers extended to k+1
@@ -218,6 +219,37 @@ def then_next(team, pool, outs, ins, free_then, hits=0, locked=(), must_buy=()):
     return {"outs": next_outs, "ins": next_ins, "weekly": weekly, "hits": hits,
             "points_gain": round(gain, 1), "raw_gain": round(gain - HIT * hits, 1),
             "adjusted_gain": round(ADJUSTMENT * gain - HIT * hits, 1), "free_next": free_then}
+
+
+def pressure(e):
+    """FPL's projected progress to a price change at the next update (+ rise, - fall), or None."""
+    outlook = snap.price_outlook(e) or {}
+    if outlook.get("locked_until"):
+        return None
+    return outlook.get("projected_next_update_pct")
+
+
+def price_watch(waiting, by_id, selling, after_fall, bank, money):
+    """One line, or None: rolling waits a week, and the roll path's player to buy may rise or
+    the player to sell may fall before then. Not modelled, only reported, with the bank that
+    making the roll path's moves now would leave."""
+    if not waiting or not waiting["ins"]:
+        return None
+    notes = []
+    for p in waiting["ins"]:
+        pct = pressure(by_id[p])
+        if pct is not None and pct >= PRICE_NEAR:
+            notes.append(f"{by_id[p]['web_name']} (£{money(by_id[p]['now_cost'])}m) is {pct:.0f}% of the way to a rise")
+    for p in waiting["outs"]:
+        pct = pressure(by_id[p])
+        if pct is not None and pct <= -PRICE_NEAR and after_fall.get(p, selling[p]) < selling[p]:
+            notes.append(f"{by_id[p]['web_name']} is {-pct:.0f}% of the way to a fall, which would cut his "
+                         f"selling price from £{money(selling[p])}m to £{money(after_fall[p])}m")
+    if not notes:
+        return None
+    left = bank - sum(by_id[p]["now_cost"] for p in waiting["ins"]) + sum(selling[p] for p in waiting["outs"])
+    return ("Price watch for the roll path: " + "; ".join(notes)
+            + f". Making its moves now would leave £{money(left)}m in the bank.")
 
 
 DRIVERS = ("minutes", "points_per_match", "fixtures")
@@ -408,6 +440,8 @@ def solve(args, src):
                f"adjusted; rolling and using them next week scores {waiting['adjusted_gain']}. That's within "
                f"the noise floor of {NOISE_FLOOR}, so roll, the default.")
         choice = None
+    after_fall = {r["id"]: round(r["selling_price_after_fall"] * 10) for r in snapshot["squad"]
+                  if r.get("selling_price_after_fall") is not None}
     shown = distinct[:args.plans]
     if choice is not None and choice >= args.plans:
         shown.append(distinct[choice])
@@ -475,6 +509,10 @@ def solve(args, src):
                 "note": "Each row is a choice now followed by the best free transfers next gameweek, over "
                         "the same gameweeks, so rolling gets credit for the extra free transfer and moving "
                         "for the one it leaves. Both assume today's prices and projections."}
+    if free is not None and free >= cap:
+        two_step["at_cap"] = (f"{cap} free transfers are banked, the most allowed. Rolling adds none, so both "
+                              f"paths have {cap} next gameweek: rolling has no extra value and isn't compared.")
+    two_step["price_watch"] = price_watch(waiting, by_id, selling, after_fall, bank, money)
     recommended = "roll" if choice is None else shown.index(distinct[choice]) + 1
     return {
         "team_id": args.team_id,

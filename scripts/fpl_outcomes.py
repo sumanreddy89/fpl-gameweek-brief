@@ -433,25 +433,22 @@ def summarise(rows, since):
         "followed_missing": [r["gw"] for r in final if r["followed"] is None] or None,
         "caveats": CAVEATS,
     }
-    out["strip"] = strip(last, rolling, before, after, verdict, out["advice_value"], since)
+    out["strip"] = strip(last, rolling, out["advice_value"])
     return out
 
 
-def strip(last, rolling, before, after, verdict, advice, since):
-    """One line for the brief."""
+def strip(last, rolling, advice):
+    """One line for the brief: this gameweek's percentile, the rolling percentile and the
+    season's advice value. Before and after stays in the full report."""
     if last is None:
         return None
     parts = []
     if last["outcome"]["gw_percentile"] is not None:
         parts.append(f"GW{last['gw']} top {last['outcome']['gw_percentile']:.0f}%")
     if rolling:
-        parts.append(f"last {ROLLING} top {rolling[-1]['percentile']:.0f}%")
-    if since is not None and after["n"] and before["n"]:
-        parts.append(f"with the brief top {after['mean_percentile']:.0f}% over {after['n']} GWs, "
-                     f"before it top {before['mean_percentile']:.0f}% over {before['n']}: "
-                     + verdict.split(" (")[0].split(":")[0].rstrip(".").lower())
-    parts.append(f"advice {advice['per_gw']:+.1f} a GW over {advice['n']}" if advice
-                 else "advice value not measured yet (no recorded calls)")
+        parts.append(f"last {ROLLING} GWs top {rolling[-1]['percentile']:.0f}%")
+    parts.append(f"advice value {advice['total']:+d} pts over {advice['n']} GW{'s' if advice['n'] != 1 else ''}"
+                 if advice else "advice value not measured yet")
     return " · ".join(parts)
 
 

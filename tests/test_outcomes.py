@@ -218,7 +218,7 @@ class Summary(unittest.TestCase):
         self.assertTrue(out["verdict"].startswith("Too few gameweeks"))
         self.assertEqual(out["in_progress"], [4])
         self.assertEqual(out["followed_missing"], [1, 2, 3])
-        self.assertIn("not measured yet", out["strip"])
+        self.assertEqual(out["strip"], "GW3 top 60% · advice value not measured yet")
         self.assertTrue(any("not the advice value" in c for c in out["caveats"]))
 
     def test_advice_value_and_decisions_add_up(self):
@@ -227,7 +227,7 @@ class Summary(unittest.TestCase):
         self.assertEqual(out["brief_since"], 2)  # the first recorded call
         self.assertEqual(out["advice_value"], {"n": 2, "total": 4, "per_gw": 2.0})
         self.assertEqual(out["by_decision"]["captain"], {"points": -2, "n": 2, "followed": 1, "followed_of": 2})
-        self.assertIn("advice +2.0 a GW over 2", out["strip"])
+        self.assertEqual(out["strip"], "GW3 top 60% · advice value +4 pts over 2 GWs")
 
     def test_verdict_rules(self):
         side = {"n": 8, "mean_vs_average": 0.0, "sd_vs_average": 4.0}

@@ -216,6 +216,32 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out["recommendation"]["plan"], "roll")
         self.assertIn("noise floor", out["recommendation"]["why"])
 
+    def test_at_the_cap_rolling_has_no_extra_value(self):
+        out, _ = self.run_solver(self.scenario(), "--free-transfers", "5")
+        steps = out["two_step"]
+        self.assertIn("rolling has no extra value", steps["at_cap"])
+        self.assertEqual(steps["roll_then_next_gw"]["free_transfers_then"], 5)
+        # At 1 free transfer this was a roll; at 5 the best plan is made, and next week has
+        # 5 less the transfers it used, plus 1.
+        plan = out["plans"][out["recommendation"]["plan"] - 1]
+        self.assertEqual(steps["plan_then_next_gw"]["free_transfers_then"], 5 - len(plan["transfers"]) + 1)
+        self.assertEqual(plan["hits"], 0)
+        self.assertIn("rolling wastes one", out["roll"]["note"])
+        out, _ = self.run_solver(self.scenario(), "--free-transfers", "1")
+        self.assertNotIn("at_cap", out["two_step"])
+
+    def test_price_watch_on_the_roll_path(self):
+        s = self.scenario()
+        out, _ = self.run_solver(s)
+        self.assertIsNone(out["two_step"]["price_watch"])
+        for e in s.elements:
+            if e["id"] == 50:
+                e["price_change_projections"] = [{"projected_percent": 98}]
+        out, _ = self.run_solver(s)
+        line = out["two_step"]["price_watch"]
+        self.assertIn("Player50 (£5.0m) is 98% of the way to a rise", line)
+        self.assertIn("would leave £", line)
+
     def test_rolling_wins_unless_moving_now_clears_the_floor(self):
         # Two forwards out for two gameweeks: the bench covers them, so moving now is within
         # the noise floor of moving next week, and the call is to roll.
