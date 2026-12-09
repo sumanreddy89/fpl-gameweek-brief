@@ -208,7 +208,8 @@ def build(args, src):
         **summary,
         "you": you,
         "data_gaps": gaps or None,
-        "note": ("Squads are as locked at the GW deadline; FPL publishes picks only after it. The sample "
+        "note": ("Ownership is information, not a recommendation: 'most of them own him' is never by "
+                 "itself a reason for a transfer; the rule checks and the solver decide. Squads are as locked at the GW deadline; FPL publishes picks only after it. The sample "
                  "is today's top managers, so it shows what managers who are doing well did, not what "
                  "caused it. effective_ownership_pct counts a captain twice (three times with Triple "
                  "Captain): above 100 means they gain on anyone without him. average_points is "
