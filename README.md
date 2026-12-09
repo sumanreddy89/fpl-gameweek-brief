@@ -59,6 +59,7 @@ fpl-gameweek-brief/
 │   ├── fpl_model.py         # projected points per player per gameweek
 │   ├── fpl_backtest.py      # scores points predictions on gameweeks already played
 │   ├── fpl_solve.py         # finds the transfers that add the most projected points
+│   ├── fpl_elite.py         # what the top managers owned, captained and played
 │   ├── render_brief.py      # turns the agent's decisions into the brief page
 │   └── fpl_scorecard.py     # scores past calls against the real points
 ├── tests/                   # offline tests on invented data
@@ -115,6 +116,10 @@ Projected gains run high, and a solver picks the biggest, which are the likelies
 Each transfer says what drives its gain: minutes (including FPL's flag or your override), points per match, or fixtures. Rolling isn't scored as zero either. One row shows rolling now and making the best one or two free transfers next gameweek, and if that scores at least as well as moving now, the recommendation is to roll. That row gives a plan made now no credit for next week's free transfer, so it leans towards rolling, as the brief's rules do.
 
 The solver only proposes. The brief's rules (rolling is the default, never buy a player running hot, same-club overlap) still decide, so each plan lists what those rules would flag. Chips are out of scope.
+
+### Top managers
+
+`python3 scripts/fpl_elite.py --team-id <ID>` samples the top 200 managers of FPL's overall league (`--top`) and reports, for the last deadline: who they own, start and captain, effective ownership (a captain counts twice), chips played and hits taken. It also compares your squad: players most of them own and you don't, your rare picks, and how many of them captained your captain. `highlights` gives the two or three lines worth putting in a brief. That's one request per 50 managers plus one per manager, paced a second apart and cached for the day, so about three and a half minutes for 200. It shows what managers who are doing well did, not what made them do well.
 
 **Two things the FPL API doesn't make obvious.** This season `ep_next` (FPL's own expected points) equals `form` for every available player: it is simply points per match over the last 30 days. And the club strength fields in `bootstrap-static` are empty: `strength` is null and every `strength_attack_*` and `strength_defence_*` is 0, with only the coarse `strength_overall_*` (2–5) filled in. That's why club strength here comes from match xG.
 
