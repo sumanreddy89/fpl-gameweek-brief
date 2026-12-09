@@ -91,13 +91,13 @@ python3 scripts/render_brief.py --snapshot /tmp/snap.json --brief /tmp/brief.jso
 
 Leave out `--scorecard` if there were no past calls to score.
 
-**Record this brief's call** after publishing, so next week's brief can score it. One line: the gameweek, the captain, and the top transfer or `roll`:
+**Record this brief's call** after publishing, so later briefs can score it. One line with the gameweek, captain, vice, every transfer (or `roll`), hits, chip, and the XI and bench in order:
 
 ```bash
-python3 scripts/fpl_scorecard.py --team-id <ID> --calls-file ~/.fpl-brief/calls.txt --record "GW12 · Captain: Haaland · Transfer: roll"
+python3 scripts/fpl_scorecard.py --team-id <ID> --calls-file ~/.fpl-brief/calls.txt --record "GW12 · Captain: Haaland · Vice: Salah · Transfer: Gvardiol out, Van Hecke in · Hits: 0 · Chip: none · XI: Raya, Van Hecke, ... · Bench: Kelleher, ..."
 ```
 
-A re-run for the same gameweek replaces its line. Use a file that survives between runs. A scheduled run in a fresh sandbox loses its files, so keep the line somewhere the next run can read (a notes table, for example) and pass those lines back with `--call`.
+`--record` adds the repo version. Without `--calls-file` it prints the finished line to store. A re-run for the same gameweek replaces its line. Use a file that survives between runs. A scheduled run in a fresh sandbox loses its files, so keep the line somewhere the next run can read (a notes table, for example) and pass those lines back with `--call`.
 
 and publish `/tmp/brief.html`. The renderer takes fixtures, form, xGI and the last gameweek from the snapshot, so don't retype numbers in the JSON. Give each decision a confidence of `strong`, `lean` or `coin flip`, and give each transfer a `reason`: `red flag`, `poor form` or `clearly better` (the three reasons in Step 3). The renderer checks the transfer rules and prints any break as a "Rule check" line on the page and on stderr: change the call rather than publish with one. Players it can't find are shown as "not in data": fix the name rather than leaving it. If the renderer fails, write the page yourself with the same sections.
 

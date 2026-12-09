@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -26,19 +27,84 @@ from fpl_snapshot import FetchError, Source, find_player
 
 CALL = re.compile(r"GW\s*(?P<gw>\d+)")
 CAPTAIN = re.compile(r"Captain:\s*(?P<name>[^·(]+?)\s*(?:·|\(|$)")
-TRANSFER = re.compile(r"(?P<out>[^·,:()]+?)\s+out,\s*(?P<inn>[^·,()]+?)\s+in")
+TRANSFER = re.compile(r"(?P<out>[^·,:;()]+?)\s+out,\s*(?P<inn>[^·,;()]+?)\s+in\b")
+# Fields added in v1.5. Older lines have none of them and still read.
+FIELD = re.compile(r"(?:^|·)\s*(?P<key>Vice|XI|Bench|Chip|Hits|Version):\s*(?P<value>[^·]*)")
+CHIPS = {"bench boost": "bboost", "triple captain": "3xc", "wildcard": "wildcard", "free hit": "freehit"}
 HORIZON = 3  # the transfer gameweek and the next two
 
 
 def parse_call(text):
-    """'GW11 · Captain: X · Transfer: A out, B in (2nd: C out, D in)' -> dict, or None."""
+    """'GW11 · Captain: X · Transfer: A out, B in (2nd: C out, D in)' -> dict, or None.
+
+    A full call line also carries the vice-captain, the XI and bench in order, the chip,
+    the hits and the repo version:
+    'GW15 · Captain: X · Vice: Y · Transfer: A out, B in; C out, D in · Hits: 1 ·
+     Chip: none · XI: GK, D1, ... · Bench: GK2, S1, S2, S3 · Version: v1.5'
+    Fields the line doesn't have come back as None."""
     m = CALL.search(text or "")
     if not m:
         return None
     cap = CAPTAIN.search(text)
     moves = [(t.group("out").strip(), t.group("inn").strip()) for t in TRANSFER.finditer(text)]
+    fields = {f.group("key").lower(): f.group("value").strip() for f in FIELD.finditer(text)}
+
+    def names(key):
+        value = fields.get(key)
+        return [x.strip() for x in value.split(",") if x.strip()] if value else None
+
+    chip = fields.get("chip")
+    hits = fields.get("hits")
     return {"gw": int(m.group("gw")), "captain": cap.group("name").strip() if cap else None,
-            "transfers": moves, "text": text}
+            "transfers": moves, "vice": fields.get("vice") or None, "xi": names("xi"),
+            "bench": names("bench"),
+            "chip": None if chip is None else CHIPS.get(chip.lower(), "none" if chip.lower() in ("none", "") else chip),
+            "hits": int(hits) if hits and hits.isdigit() else None,
+            "version": fields.get("version") or None, "text": text}
+
+
+def repo_version():
+    """The repo's version: `git describe` in a checkout, otherwise the latest release in
+    CHANGELOG.md (with +dev if there are unreleased changes)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        out = subprocess.run(["git", "-C", root, "describe", "--tags", "--always", "--dirty"],
+                             capture_output=True, text=True, timeout=5)
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        with open(os.path.join(root, "CHANGELOG.md"), encoding="utf-8") as f:
+            heads = [x[3:].split()[0] for x in f if x.startswith("## ")]
+    except OSError:
+        return None
+    releases = [h for h in heads if h.startswith("v")]
+    if not releases:
+        return None
+    return releases[0] + ("+dev" if heads and heads[0] == "Unreleased" else "")
+
+
+def with_version(line):
+    """The call line with the repo version added, unless it already has one."""
+    if parse_call(line) and parse_call(line)["version"] is None:
+        version = repo_version()
+        if version:
+            return f"{line.strip()} · Version: {version}"
+    return line.strip()
+
+
+def load_calls(lines=(), path=None):
+    """Call lines from repeated arguments and an optional file (missing file = none yet),
+    parsed; lines that aren't calls are skipped."""
+    texts = list(lines)
+    if path:
+        try:
+            with open(os.path.expanduser(path), encoding="utf-8") as f:
+                texts += [x.strip() for x in f if x.strip()]
+        except FileNotFoundError:
+            pass  # no calls recorded yet
+    return [c for c in (parse_call(t) for t in texts) if c]
 
 
 def record_call(path, line):
@@ -188,26 +254,23 @@ def main(argv=None):
     ap.add_argument("--team-id", type=int, required=True)
     ap.add_argument("--call", action="append", default=[], help="one recorded call line; repeat for each gameweek")
     ap.add_argument("--calls-file", help="call log: one call line per gameweek; read with the --call lines")
-    ap.add_argument("--record", metavar="LINE", help="add this call line to --calls-file (replacing that gameweek's line) and stop")
+    ap.add_argument("--record", metavar="LINE", help="add this call line, with the repo version, to --calls-file "
+                    "(replacing that gameweek's line) and stop; without --calls-file, print the line to store")
     ap.add_argument("--data-dir", help="read saved API JSON instead of the live API (tests)")
     ap.add_argument("--now", help="ISO time to treat as now (tests)")
     args = ap.parse_args(argv)
     if args.record:
+        line = with_version(args.record)
         if not args.calls_file:
-            raise SystemExit("--record needs --calls-file.")
+            if not parse_call(line):
+                raise SystemExit(f"Not a call line (it must start with the gameweek, like 'GW12 · Captain: ...'): {line!r}")
+            print(line)  # the caller stores it wherever it keeps calls
+            return 0
         args.calls_file = os.path.expanduser(args.calls_file)
-        lines = record_call(args.calls_file, args.record)
+        lines = record_call(args.calls_file, line)
         print(f"recorded; {args.calls_file} has {len(lines)} call(s)")
         return 0
-    texts = list(args.call)
-    if args.calls_file:
-        args.calls_file = os.path.expanduser(args.calls_file)
-        try:
-            with open(args.calls_file, encoding="utf-8") as f:
-                texts += [x.strip() for x in f if x.strip()]
-        except FileNotFoundError:
-            pass  # no calls recorded yet
-    calls = [c for c in (parse_call(t) for t in texts) if c]
+    calls = load_calls(args.call, args.calls_file)
     if not calls:
         raise SystemExit("No calls to score yet. Record each brief's call with --record, or pass --call lines like 'GW11 · Captain: X · Transfer: A out, B in'.")
     # When a gameweek has two recorded calls (a re-run), keep both: the page should show it.

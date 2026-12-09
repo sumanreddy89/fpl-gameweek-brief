@@ -14,6 +14,11 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 - The backtest adds the model and the tests it has to pass: the actual points of each model's top 20 per position over 5 gameweeks, calibration by tenth of prediction, scores for players who then played 60+ minutes, gameweeks won against each baseline, and a ship test (better rank correlation and RMSE than both baselines at every horizon, and better RMSE than "everyone scores 2"). On GW5–14 the model passed.
 - README: FPL's `ep_next` equals `form` this season, and its club strength fields are empty.
 
+**Is the brief working?**
+- `fpl_outcomes.py` prints one JSON line per gameweek. Each line has the outcome (points after hits, gameweek and overall rank and percentile, against the gameweek average and the top managers' average when recorded) and the cause (Actual, Did nothing, Followed, advice value split by decision, execution gap, with whether each decision was followed). `--summary` adds the rolling percentile, before and after the brief with sample sizes and a strict rule for calling a gap, totals by decision and version, and a strip for the brief. Calls come from arguments or a file; nothing is stored.
+- Call lines can now record the vice-captain, every transfer, hits, chip, XI and bench, and the repo version (`--record` adds it, and prints the line when there's no file). Older lines still read.
+- `fpl_elite.py` reports the sample's average points after hits, and whether the gameweek has finished.
+
 **Top managers**
 - `fpl_elite.py` samples the top 200 of the overall league (league 314, 50 a page) at the last deadline: ownership, starts, captaincy, effective ownership, chips and hits, and with `--team-id` the template players you lack, your rare picks and their captain against yours. `highlights` holds the lines worth a brief. Requests are paced and cached for the day.
 

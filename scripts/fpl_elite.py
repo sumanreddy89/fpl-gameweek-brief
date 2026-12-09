@@ -63,7 +63,7 @@ def summarise(picks, by_id):
     n = len(picks)
     owned, started, captain, vice, eo, kept = {}, {}, {}, {}, {}, {}
     persistent = 0
-    chips, hits, transfers, banks = {}, 0, 0, []
+    chips, hits, transfers, banks, points = {}, 0, 0, [], []
     for data in picks:
         for p in data["picks"]:
             pid = p["element"]
@@ -84,6 +84,8 @@ def summarise(picks, by_id):
         transfers += history.get("event_transfers") or 0
         if history.get("bank") is not None:
             banks.append(history["bank"] / 10)
+        if history.get("points") is not None:
+            points.append(history["points"] - (history.get("event_transfers_cost") or 0))
 
     def row(pid):
         e = by_id.get(pid, {})
@@ -106,6 +108,8 @@ def summarise(picks, by_id):
         "took_a_hit_pct": pct(hits, n),
         "average_transfers": round(transfers / n, 2) if n else None,
         "median_bank": banks[len(banks) // 2] if banks else None,
+        # Final only once the gameweek has finished (gameweek_finished).
+        "average_points": round(sum(points) / len(points), 1) if points else None,
         "_owned": owned, "_eo": eo, "_kept": kept, "_persistent": persistent,
     }
 
@@ -194,8 +198,10 @@ def build(args, src):
             gaps.append(f"Team {args.team_id} has no public picks for GW{gw}.")
     for key in ("_owned", "_eo", "_kept", "_persistent"):
         summary.pop(key)
+    event = next((ev for ev in boot["events"] if ev["id"] == gw), {})
     return {
         "gameweek": gw,
+        "gameweek_finished": bool(event.get("finished")),
         "sample": f"top {n} of the overall league (league {OVERALL}), standings as of now",
         "managers": n,
         "highlights": highlights(summary, you, n),
@@ -205,7 +211,8 @@ def build(args, src):
         "note": ("Squads are as locked at the GW deadline; FPL publishes picks only after it. The sample "
                  "is today's top managers, so it shows what managers who are doing well did, not what "
                  "caused it. effective_ownership_pct counts a captain twice (three times with Triple "
-                 "Captain): above 100 means they gain on anyone without him."),
+                 "Captain): above 100 means they gain on anyone without him. average_points is "
+                 "after hits, and final only when gameweek_finished is true."),
     }
 
 

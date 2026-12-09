@@ -96,6 +96,14 @@ class Elite(unittest.TestCase):
         self.assertEqual(out["chips"], {"Bench Boost": {"managers": 10, "pct": 10.0}})
         self.assertEqual(out["took_a_hit_pct"], 20.0)
 
+    def test_average_points_after_hits(self):
+        for i, entry in enumerate(self.s.entries):
+            self.s.picks[entry]["entry_history"]["points"] = 60 if i % 2 else 40
+        out = self.s.run("--top", "100")
+        # 50 at 60 and 50 at 40, less 20 hits of 4 points across the 100.
+        self.assertEqual(out["average_points"], 50 - 0.8)
+        self.assertFalse(out["gameweek_finished"])
+
     def test_comparison_with_a_manager(self):
         out = self.s.run("--top", "100", "--team-id", str(ME))
         you = out["you"]
