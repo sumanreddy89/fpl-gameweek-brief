@@ -4,6 +4,18 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 
 ## Unreleased
 
+**The brief page**
+- The page leads with what to do: transfer or roll, captain, vice and chip, each with a confidence and a one-line reason. Only the deadline, points and rank, bank and free transfers sit above it.
+- Flags go on the pitch as a short tag on the player, with one sentence underneath. Form shows only where returns and chances disagree, as a tag and one line.
+- The solver plans, transfers in detail and the form check are one Transfers section. It holds the move with its bank sums, the plan's adjusted gain, what waiting a week costs, what drives the gain, and the roll-or-move paths.
+- "Also this week" gives a line each for chips and the top managers. The chip plan, with each chip's week, shows when a chip is due within two weeks or the chip deadline is six gameweeks away or fewer with a chip unused. It warns when more chips are left than gameweeks.
+- Last week is one line, followed by the outcomes strip. The track-record table moved to `fpl_outcomes.py`'s full report.
+- `render_brief.py` takes `--solve`, `--elite` and `--outcomes`, and no longer takes `--scorecard`. Sections with nothing to say are left out.
+- SKILL.md defines "clearly better" through the solver's adjusted gain. Team news can override the solver either way, and when it does it must be named. A second or later free transfer must add 3 adjusted points.
+
+**Evals**
+- The eval data has finished-gameweek fixtures and live files in the API's full shape (per-fixture explain, expected goals and assists, the points broken down). The projections, solver and outcome scoring now run on it, with minutes and points unchanged. Three new graders cover the layout.
+
 **Backtest**
 - `fpl_backtest.py` scores points predictions on gameweeks already played: every regular player's points from earlier gameweeks only, 1 to 5 weeks ahead, by mean absolute error, RMSE, bias and rank correlation. It scores the snapshot's `projected_horizon` heuristic (with form, points per game and minutes rebuilt as they stood at each deadline; the rebuild matches FPL's own figures exactly), two "last 4" averages, and "everyone scores 2" as a floor any model must beat. One request per gameweek (`event/<gw>/live/`), no per-player histories.
 - The shared fetcher can cache live responses on disk and pause between requests (`Source(cache_dir=..., pause=...)`).

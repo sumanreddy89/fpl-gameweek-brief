@@ -74,7 +74,7 @@ fpl-gameweek-brief/
 
 `fpl_snapshot.py` exists because FPL's main data file is several megabytes, which is too big for most agents to read whole. The script cuts it down to about 80 KB: your squad with recent minutes, set-piece roles and estimated selling prices, fixtures, chips, an estimate of your free transfers, blank and double gameweeks, and the best transfer candidates you can afford in each position, ranked by projected points over the next five gameweeks (see [Projections](#projections)). It also reviews the last gameweek: for the captain and every blank, it compares goals and assists with expected goal involvement (xGI) to tell bad luck from bad form.
 
-`render_brief.py` draws the brief as one consistent phone page (your moves, the last-gameweek review, the XI on a pitch, form bars) from the agent's decisions in a small JSON file and the snapshot's numbers.
+`render_brief.py` draws the brief as one consistent phone page from the agent's decisions in a small JSON file and the numbers from the snapshot, the solver, the top managers and the outcomes. The page puts what to do first (transfer or roll, captain, vice, chip, each with a confidence), then the team on a pitch with flags on the players, the transfer working with the solver's numbers, a line each for chips and top managers (the chip plan when the chip deadline is near), last week with the outcomes strip, and the sources. Sections with nothing to say are left out. For one GW15 brief the page went from about 5,100px to 3,300px tall on a phone.
 
 ```bash
 python3 scripts/fpl_snapshot.py --team-id 1234567

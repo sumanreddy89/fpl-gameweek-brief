@@ -42,7 +42,7 @@ Do every calculation in code: hours to the deadline, bank after each transfer, a
 
 ## Step 3: Decide
 
-Start with the last gameweek, then work through the decisions in order.
+Start with the last gameweek, then work through the decisions in order. That is the order of thinking; the page puts the decisions first and last week near the end (Step 4).
 
 0. **Last gameweek review.** `last_gw_review` gives the captain's points, minutes and xGI (expected goal involvement) and every starter who played and scored 2 or fewer. Each squad player's `recent.underlying_last_4` compares goals plus assists with xGI over the last four matches and gives a `verdict`. Use it to say, in one line each, why the captain and each blank happened:
    - `unlucky`: the chances were there. Usually hold, and keep the captaincy if the fixture is fine.
@@ -58,17 +58,22 @@ Start with the last gameweek, then work through the decisions in order.
    It gives each captain call's points against the best starter that week, and each transfer's points in and out over three gameweeks, and whether the manager made it. If last week's call went wrong, say so plainly in the review, with the numbers, and say what you'd now do differently. If the same kind of call keeps missing (for example the captain three weeks running), treat that as evidence when you choose again. The best starter is hindsight: missing him isn't always a mistake, so don't overcorrect on one week.
 
 1. **Red flags.** List anyone injured, suspended, doubtful (75% or lower), with a blank gameweek, or whose `recent.minutes_trend` is `falling`. Check the reason for falling minutes in team news before calling it a problem, because a short injury or a suspension also shows up this way.
-2. **Transfers.** Give one to three options that fit the bank and the free transfers. Start from `candidates`: they're already limited to players one transfer can afford, and `can_replace` names who could make way while staying within the budget and the 3-per-club limit. Bank afterwards = `bank` + the outgoing player's `selling_price` − the incoming player's `price`. For each option, give who goes out, who comes in, the bank afterwards and a one-line reason (fixtures over the next 3–4 gameweeks, form, `xgi_per_90`, minutes, `set_pieces`, and `defensive_contribution_per_90` for defenders and deeper midfielders). Respect the 15-man shape (2 GK, 5 DEF, 5 MID, 3 FWD). `projection` gives each player's expected points for each of the next five gameweeks (`projection_gameweeks`), built from expected minutes, xG and xA, clean-sheet chances and FPL's scoring rules, already allowing for FPL's chance of playing; candidates are sorted by its `total`. Use it to compare players and moves, but it's an estimate, so never quote it as a forecast. For a two-transfer move that funds a premium, re-run with `--all-prices`.
+2. **Transfers.** Give one to three options that fit the bank and the free transfers. Start from `candidates`: they're already limited to players one transfer can afford, and `can_replace` names who could make way while staying within the budget and the 3-per-club limit. Bank afterwards = `bank` + the outgoing player's `selling_price` − the incoming player's `price`. For each option, give who goes out, who comes in, the bank afterwards and a one-line reason (fixtures over the next 3–4 gameweeks, form, `xgi_per_90`, minutes, `set_pieces`, and `defensive_contribution_per_90` for defenders and deeper midfielders). Respect the 15-man shape (2 GK, 5 DEF, 5 MID, 3 FWD). `projection` gives each player's expected points for each of the next five gameweeks (`projection_gameweeks`), built from expected minutes, xG and xA, clean-sheet chances and FPL's scoring rules, already allowing for FPL's chance of playing; candidates are sorted by its `total`. Use it to compare players and moves, but it's an estimate, so never quote it as a forecast. For a two-transfer move that funds a premium, re-run with `--all-prices`. Then run the solver, which proposes plans and the numbers the rules below need:
+   ```bash
+   python3 scripts/fpl_solve.py --team-id <ID> --snapshot /tmp/snap.json > /tmp/solve.json
+   ```
+   `recommendation` gives the plan, `plan_adjusted_gain` (projected gain over five gameweeks, discounted for the solver's optimism), `waiting_a_week_costs` (moving now against rolling and moving next week), and each move's `main_driver`. The solver proposes; these rules decide.
    - **Rolling is the default.** A free transfer doesn't have to be used, and a banked one gives more choice later. Recommend a move only when one of these holds, and name which:
      1. A red flag from step 1: injured, suspended, doubtful, a blank gameweek, or minutes falling for a reason team news confirms.
      2. The outgoing player is in `poor form` on `underlying_last_4` and the next 3–4 fixtures don't help.
-     3. The incoming player is clearly better on chances (xGI, minutes, set pieces) over the next 3–4 fixtures, not just on recent points, and the gain is worth more than the flexibility of a banked transfer.
+     3. The incoming player is clearly better: the plan's `plan_adjusted_gain` is at least 3, driven by minutes or chances rather than recent points, and he isn't `running hot`. Move now rather than next week only if `waiting_a_week_costs` is above 0.5, or a price change or team news argues for now; otherwise roll and name next week's move. A hit needs 5 more adjusted points per hit. A second or later free transfer needs at least 3 adjusted points more than the best plan with one transfer fewer; otherwise make the smaller plan and bank the rest.
+   - **Team news can override the solver either way.** It can't see press conferences: a confirmed injury can make a move urgent, and a doubt over the incoming player can make waiting right. When it does, name the news and its source in the transfer's reason.
    - Never sell a player whose verdict is `unlucky` on a blank run alone, and never buy one who is `running hot` on returns alone. Candidates carry the same `recent.underlying_last_4` verdict as the squad, so check the incoming player's too.
    - **Same club.** A candidate's `same_club_in_squad` lists teammates the manager already owns. They share every fixture, so a second attacker from one club adds correlation, not cover. Before recommending one, compare him with the teammate already owned (swapping one for the other is often the better move) and say why both are worth holding; put that sentence in the transfer's `same_club` field. In GW12 and GW13 the brief put Wirtz in twice without mentioning Barcola, already in the squad at the same club. In GW11 the brief sold Calvert-Lewin for N.Jackson, who was running hot, and Calvert-Lewin scored twice that week.
    - When no move meets the bar, recommend rolling and say what would change that (a press-conference update, a price move). Show the best option anyway, marked as optional. Only if 5 transfers are already banked is an unused one wasted: then say so and use it.
    - A hit (−4) needs a clear case: an injured starter with no cover, or a strong double gameweek.
    - `selling_price` is an estimate, because FPL keeps half of any profit and the script works this out from the public transfer log. If a move is within £0.2m of the budget, tell the manager to check the exact figure in the app.
-3. **Captain and vice-captain.** Give one pick each and one alternative. Weigh fixture, form, `set_pieces` (`penalties: 1` means first choice), recent minutes and the next gameweek in `projection.by_gw` (FPL's own `ep_next` is just `form` this season). The vice-captain should be someone who is very likely to start.
+3. **Captain and vice-captain.** Give one pick each, and put any alternative in the captain's one-line reason. Weigh fixture, form, `set_pieces` (`penalties: 1` means first choice), recent minutes and the next gameweek in `projection.by_gw` (FPL's own `ep_next` is just `form` this season). The vice-captain should be someone who is very likely to start.
 4. **Starting XI and bench.** Choose a valid formation (1 GK, 3–5 DEF, 2–5 MID, 1–3 FWD). Order the bench by who is most likely to be needed and to score, so that each substitute can legally replace the starters most likely to miss out.
 5. **Chips: a plan to the deadline, not just this week.** Chips left unused at the end of their window are lost, so give a provisional week for every remaining chip, using `chip_plan` (each gameweek up to the last chip deadline: doubles and blanks, games for the XI and the bench, average difficulty, squad blanks and doubles, and `captain_options`, the squad's easy games):
    - **Double and blank gameweeks first.** Bench Boost and Triple Captain suit a double gameweek for your players; Free Hit suits a week when several of your starters blank. Clubs in `unscheduled_fixtures` are the likeliest to get a double later, so say if waiting could pay.
@@ -86,10 +91,11 @@ Also look at both sides of any match where the squad has players on both teams, 
 If the environment can run scripts and publish a page, render it with the bundled design instead of writing HTML yourself. Save the snapshot output to a file, write your decisions as JSON with the Write tool (shape in `examples/brief.json`), then run:
 
 ```bash
-python3 scripts/render_brief.py --snapshot /tmp/snap.json --brief /tmp/brief.json --scorecard /tmp/scorecard.json --out /tmp/brief.html
+python3 scripts/render_brief.py --snapshot /tmp/snap.json --brief /tmp/brief.json --solve /tmp/solve.json \
+  --elite /tmp/elite.json --outcomes /tmp/outcomes.json --out /tmp/brief.html
 ```
 
-Leave out `--scorecard` if there were no past calls to score.
+Leave out any input you don't have. `--elite` is what the top managers did at the last deadline (`python3 scripts/fpl_elite.py --team-id <ID> > /tmp/elite.json`, about 200 requests, so skip it when time or the network is short); it is information, never by itself the reason for a move. `--outcomes` is `python3 scripts/fpl_outcomes.py --team-id <ID> --calls-file ~/.fpl-brief/calls.txt --summary > /tmp/outcomes.json`, which gives the three-item strip under "Last week".
 
 **Record this brief's call** after publishing, so later briefs can score it. One line with the gameweek, captain, vice, every transfer (or `roll`), hits, chip, and the XI and bench in order:
 
@@ -99,20 +105,17 @@ python3 scripts/fpl_scorecard.py --team-id <ID> --calls-file ~/.fpl-brief/calls.
 
 `--record` adds the repo version. Without `--calls-file` it prints the finished line to store. A re-run for the same gameweek replaces its line. Use a file that survives between runs. A scheduled run in a fresh sandbox loses its files, so keep the line somewhere the next run can read (a notes table, for example) and pass those lines back with `--call`.
 
-and publish `/tmp/brief.html`. The renderer takes fixtures, form, xGI and the last gameweek from the snapshot, so don't retype numbers in the JSON. Give each decision a confidence of `strong`, `lean` or `coin flip`, and give each transfer a `reason`: `red flag`, `poor form` or `clearly better` (the three reasons in Step 3). The renderer checks the transfer rules and prints any break as a "Rule check" line on the page and on stderr: change the call rather than publish with one. Players it can't find are shown as "not in data": fix the name rather than leaving it. If the renderer fails, write the page yourself with the same sections.
+and publish `/tmp/brief.html`. The renderer takes fixtures, form, xGI and the last gameweek from the snapshot, and the plan's gains and the roll-or-move paths from the solver, so don't retype numbers in the JSON. Give each decision a confidence of `strong`, `lean` or `coin flip`, and give each transfer a `reason`: `red flag`, `poor form` or `clearly better` (the three reasons in Step 3). The renderer checks the transfer rules and prints any break as a "Rule check" line on the page and on stderr: change the call rather than publish with one. Players it can't find are shown as "not in data": fix the name rather than leaving it. If the renderer fails, write the page yourself with the same sections.
 
-Keep it short enough to read on a phone. Use these sections, in this order:
+Keep it short enough to read on a phone. Use these sections, in this order, and leave out any with nothing to say:
 
-1. The deadline in local time, plus points, rank, bank and free transfers
-2. Your moves: transfers, captain, vice and chip, each with a confidence
-3. Last gameweek review: the captain and each blank, bad luck or bad form, then the track record of past calls
-4. Squad flags
-5. The XI by position (the renderer draws a pitch), then the bench in order
-6. Form check: chances against returns for the attackers
-7. Transfers in detail, with the bank sums
-8. Chips and price watch
-9. Mini-leagues, if the manager is in small private leagues: where rivals have an edge, then the gameweek and position views
-10. Confidence and sources, with dates
+1. The deadline in local time; points and rank on one line; bank and free transfers
+2. What to do: transfer or roll, captain, vice and chip, each with a confidence and a one-line reason
+3. Your team: the XI by position (the renderer draws a pitch) and the bench in order, with each flag on its player (a short tag, then one sentence under the pitch)
+4. Transfers: the move with its reason, bank sums and the solver's numbers, the roll-or-move paths, then one line each for form (only players whose returns and chances disagree) and price watch
+5. Also this week: one line each for chips and the top managers, and mini-leagues if any. Show the chip plan, which week each chip goes in, when a chip is due within two weeks or the chip deadline is six gameweeks away or fewer with a chip unused; warn if more chips are left than gameweeks
+6. Last week: one line on the captain and the blanks, then the strip (this gameweek's percentile, the last 5, advice value)
+7. Confidence and sources, with dates
 
 Label your confidence honestly. Say which calls are strong and which are close to a coin flip, and name any player you couldn't get data for. End with: "Reply with what you want to go with, and I'll help make the changes."
 

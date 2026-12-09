@@ -1,8 +1,7 @@
 {
-  "_about": "Example of the decisions file the agent writes for scripts/render_brief.py. Every field is optional. Numbers such as fixtures, form and xGI come from the snapshot, so don't repeat them here. Confidence is one of: strong, lean, coin flip. Each transfer names its reason from the rules in SKILL.md: red flag, poor form or clearly better.",
+  "_about": "Example of the decisions file the agent writes for scripts/render_brief.py. Every field is optional. Numbers such as fixtures, form, xGI, the solver's gains and the last gameweek come from the scripts' output, so don't repeat them here. Confidence is one of: strong, lean, coin flip. Each transfer names its reason from the rules in SKILL.md: red flag, poor form or clearly better. transfer_line is the one line beside the transfer (or roll) in What to do; flags[].short is the tag on the pitch, text the sentence under it. chip_line is used when the chip plan isn't shown; last_gw_line replaces the line built from the snapshot.",
   "deadline_local": "Fri 27 Nov · 20:30 Tallinn",
   "written_note": "Written Thu 26 Nov, 21:15 Tallinn. Squad as locked at the GW11 deadline.",
-  "headline": "Roll the transfer: nobody is flagged and no move clears the bar. Keep Haaland as captain despite last week's blank.",
   "roll": "Roll: you'd have 2 free transfers next week. Optional move below if you want it.",
   "roll_confidence": "lean",
   "transfers": [
@@ -16,32 +15,93 @@
       "bank_math": "£1.8m + £6.0m selling − £7.2m = £0.6m. Selling price is an estimate; check the Transfers screen."
     }
   ],
-  "captain": { "name": "Haaland", "confidence": "strong", "why": "Blanked on bad luck, not bad form: 2.6 xGI in his last four." },
-  "vice": { "name": "Evanilson", "why": "Has started every match." },
-  "captain_alt": { "name": "Ødegaard", "confidence": "coin flip", "why": "Only if you want a differential; few rivals own him." },
-  "chip": { "call": "Hold", "confidence": "strong", "why": "No double gameweek yet.", "detail": "Free Hit, Bench Boost and Triple Captain are left and expire after GW19." },
-  "chip_plan": [
-    { "chip": "Free Hit", "gw": 13, "on": "your XI's hardest week", "why": "Average difficulty 3.45, unless a blank is announced first.", "confidence": "coin flip" },
-    { "chip": "Triple Captain", "gw": 16, "on": "Haaland v HUL (H)", "why": "His easiest home game before the deadline.", "confidence": "lean" },
-    { "chip": "Bench Boost", "gw": 17, "on": "all 15", "why": "The squad's easiest week; check the bench will start.", "confidence": "lean" }
-  ],
-  "last_gw": {
-    "captain_take": "He had the chances (1.08 xGI) and didn't finish them. Keep him; the underlying numbers are steady.",
-    "notes": [
-      { "name": "N.Jackson", "text": "Two points, but he has scored more than his chances suggest; don't expect that to last." }
-    ],
-    "summary": "Defenders blanked because of goals conceded, not poor picks."
+  "captain": {
+    "name": "Haaland",
+    "confidence": "strong",
+    "why": "Blanked on bad luck, not bad form: 2.6 xGI in his last four. Ødegaard only for a differential."
   },
+  "vice": {
+    "name": "Evanilson",
+    "why": "Has started every match."
+  },
+  "chip": {
+    "call": "Hold",
+    "confidence": "strong",
+    "why": "No double gameweek yet."
+  },
+  "chip_plan": [
+    {
+      "chip": "Free Hit",
+      "gw": 13,
+      "on": "your XI's hardest week",
+      "why": "Average difficulty 3.45, unless a blank is announced first.",
+      "confidence": "coin flip"
+    },
+    {
+      "chip": "Triple Captain",
+      "gw": 16,
+      "on": "Haaland v HUL (H)",
+      "why": "His easiest home game before the deadline.",
+      "confidence": "lean"
+    },
+    {
+      "chip": "Bench Boost",
+      "gw": 17,
+      "on": "all 15",
+      "why": "The squad's easiest week; check the bench will start.",
+      "confidence": "lean"
+    }
+  ],
+  "chip_line": "Free Hit, Bench Boost and Triple Captain left, to GW19. Provisional weeks: Free Hit GW13, Triple Captain GW16, Bench Boost GW17.",
   "formation": "3-4-3",
-  "xi": ["Verbruggen", "Konsa", "De Cuyper", "Van Hecke", "Ødegaard", "Rogers", "Groß", "Barcola", "Haaland", "Evanilson", "N.Jackson"],
-  "bench": ["Cherki", "Calafiori", "Egan", "Kinsky"],
+  "xi": [
+    "Verbruggen",
+    "Konsa",
+    "De Cuyper",
+    "Van Hecke",
+    "Ødegaard",
+    "Rogers",
+    "Groß",
+    "Barcola",
+    "Haaland",
+    "Evanilson",
+    "N.Jackson"
+  ],
+  "bench": [
+    "Cherki",
+    "Calafiori",
+    "Egan",
+    "Kinsky"
+  ],
   "xi_note": "Barcola over Cherki is close. Three Brighton players start; their match is the one to watch.",
-  "flags": [ { "name": "Calafiori", "text": "Benched for a 3-4-3; one point in each of the last two." } ],
-  "price_watch": [ { "name": "Wissa", "text": "Projected to rise tonight; move before 00:00 UK if you want him." } ],
-  "leagues": ["Rivals mostly captain Haaland, so captaining him protects your ranks."],
+  "flags": [
+    {
+      "name": "Calafiori",
+      "short": "Benched",
+      "text": "benched for a 3-4-3; one point in each of the last two."
+    }
+  ],
+  "price_watch": [
+    {
+      "name": "Wissa",
+      "text": "Projected to rise tonight; move before 00:00 UK if you want him."
+    }
+  ],
+  "transfer_note": "Rolling leaves 2 free transfers next week; the move is optional if team news rules Calafiori out.",
+  "leagues": [
+    "Rivals mostly captain Haaland, so captaining him protects your ranks."
+  ],
+  "last_gw_line": "GW10: Haaland had the chances (1.08 xGI) and didn't finish them; defenders blanked on goals conceded, not poor picks.",
   "confidence_note": "Strong: captain and chips. Lean: the transfer. Team news checked from Thursday press conferences.",
   "sources": [
-    { "label": "FPL public API", "date": "26 Nov 2026" },
-    { "label": "Club press conference", "date": "26 Nov 2026", "url": "https://www.premierleague.com/news" }
+    {
+      "label": "FPL public API",
+      "date": "26 Nov 2026"
+    },
+    {
+      "label": "Club press conference",
+      "date": "26 Nov 2026",
+      "url": "https://www.premierleague.com/news"
+    }
   ]
 }

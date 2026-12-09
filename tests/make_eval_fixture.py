@@ -3,7 +3,9 @@
     python3 tests/make_eval_fixture.py <out_dir>
 
 The data is frozen at 2026-03-08 19:00 UTC: GW1-27 are finished and the GW28 deadline is
-2026-03-10 11:00 UTC. The manager is team 4242 ("Sunday Tinkerers"), in one private league
+2026-03-10 11:00 UTC. Finished gameweeks have fixtures and live files in the API's shape
+(per-fixture `explain`, expected goals and assists, the points broken down), so the
+projections, the solver and the outcome scoring run on this data too. The manager is team 4242 ("Sunday Tinkerers"), in one private league
 with four rivals. The squad has one injured starter, one doubtful defender and a forward whose
 minutes are falling, so a good brief has something to flag.
 """
@@ -110,6 +112,59 @@ def points(rng, pid, gw):
     return 90, rng.choice([1, 2, 2, 2, 3, 5, 6, 8, 9, 13])
 
 
+GOAL = {1: 10, 2: 6, 3: 5, 4: 4}
+CLEAN_SHEET = {1: 4, 2: 4, 3: 1, 4: 0}
+XG90 = {1: 0.0, 2: 0.06, 3: 0.22, 4: 0.4}  # typical expected goals a match, by position
+XA90 = {1: 0.01, 2: 0.07, 3: 0.17, 4: 0.12}
+
+
+def breakdown(pos, mins, pts):
+    """FPL's scoring parts that add up to `pts`: minutes, clean sheet, goals, assists,
+    bonus, or a yellow card for a 1-point full match."""
+    parts = {"minutes": 2 if mins >= 60 else 1 if mins else 0}
+    left = pts - parts["minutes"]
+    if not mins:
+        return {}
+    if left < 0:
+        return {**parts, "yellow_cards": left}
+    if mins >= 60 and CLEAN_SHEET[pos] and left >= 4 and pos <= 2:
+        parts["clean_sheets"], left = CLEAN_SHEET[pos], left - CLEAN_SHEET[pos]
+    goals = 0
+    while pos > 1 and left >= GOAL[pos] + (1 if pos == 4 else 0):
+        goals, left = goals + 1, left - GOAL[pos]
+    assists = 0
+    while left >= 3:
+        assists, left = assists + 1, left - 3
+    if goals:
+        parts["goals_scored"] = goals * GOAL[pos]
+    if assists:
+        parts["assists"] = assists * 3
+    if left:
+        parts["bonus"] = left
+    return parts
+
+
+def live_row(pid, pos, mins, pts, fixture, xrng):
+    """One player's event/<gw>/live/ entry: the gameweek's stats and the per-fixture explain."""
+    parts = breakdown(pos, mins, pts)
+    goals = parts.get("goals_scored", 0) // GOAL[pos]
+    assists = parts.get("assists", 0) // 3
+    share = mins / 90
+    # Expected goals near what the position creates, pulled towards what really happened.
+    xg = round(max(0.0, share * XG90[pos] * xrng.uniform(0.3, 1.8) + 0.45 * goals), 2) if mins else 0.0
+    xa = round(max(0.0, share * XA90[pos] * xrng.uniform(0.3, 1.8) + 0.35 * assists), 2) if mins else 0.0
+    stats = {"minutes": mins, "total_points": pts, "goals_scored": goals, "assists": assists,
+             "clean_sheets": 1 if "clean_sheets" in parts else 0, "bonus": parts.get("bonus", 0),
+             "yellow_cards": 1 if "yellow_cards" in parts else 0, "saves": 0,
+             "expected_goals": f"{xg:.2f}", "expected_assists": f"{xa:.2f}",
+             "expected_goal_involvements": f"{xg + xa:.2f}"}
+    explain = [{"fixture": fixture, "stats": [
+        {"identifier": k, "points": v, "value": mins if k == "minutes" else
+         {"goals_scored": goals, "assists": assists}.get(k, 1 if k != "bonus" else v),
+         "points_modification": 0} for k, v in parts.items()]}] if fixture else []
+    return {"id": pid, "stats": stats, "explain": explain}
+
+
 def picks(lineup, captain_idx=9, bank=15):
     return {
         "active_chip": None,
@@ -137,22 +192,36 @@ def main(out):
         "game_settings": {"squad_team_limit": 3, "max_extra_free_transfers": 4},
     }
     fixtures = []
+    # Finished gameweeks run through the same four rounds, so GW28 follows on from GW27.
+    for gw in range(1, NEXT_GW):
+        kickoff = (DEADLINE + timedelta(weeks=gw - NEXT_GW, days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for h, a, hd, ad in ROUNDS[(gw - NEXT_GW) % len(ROUNDS)]:
+            fixtures.append({"id": len(fixtures) + 1, "event": gw, "team_h": h, "team_a": a,
+                             "team_h_difficulty": hd, "team_a_difficulty": ad, "finished": True,
+                             "kickoff_time": kickoff})
     for offset, rnd in enumerate(ROUNDS):
         for h, a, hd, ad in rnd:
-            fixtures.append({"event": NEXT_GW + offset, "team_h": h, "team_a": a,
+            fixtures.append({"id": len(fixtures) + 1, "event": NEXT_GW + offset, "team_h": h, "team_a": a,
                              "team_h_difficulty": hd, "team_a_difficulty": ad, "finished": False,
                              "kickoff_time": f"2026-03-{14 + 7 * offset:02d}T15:00:00Z"})
     files["fixtures"] = fixtures
+    match_of = {(f["event"], c): f for f in fixtures for c in (f["team_h"], f["team_a"])}
 
     history_rows = {}
     for gw in range(1, NEXT_GW):
         live = []
         for p in PLAYERS:
-            mins, pts = points(rng, p[0], gw)
-            live.append({"id": p[0], "stats": {"total_points": pts, "minutes": mins}})
+            mins, pts = points(rng, p[0], gw)  # the same draws as before, so the stories hold
+            match = match_of[(gw, p[2])]
+            row = live_row(p[0], p[3], mins, pts, match["id"], random.Random(p[0] * 1000 + gw))
+            live.append(row)
+            home = match["team_h"] == p[2]
             history_rows.setdefault(p[0], []).append(
-                {"round": gw, "minutes": mins, "total_points": pts,
-                 "kickoff_time": "2026-01-01T15:00:00Z"})
+                {"round": gw, "fixture": match["id"], "opponent_team": match["team_a"] if home else match["team_h"],
+                 "was_home": home, "kickoff_time": match["kickoff_time"], "value": p[4],
+                 **{k: row["stats"][k] for k in ("minutes", "total_points", "goals_scored", "assists",
+                                                 "bonus", "clean_sheets", "expected_goals",
+                                                 "expected_assists", "expected_goal_involvements")}})
         files[f"event_{gw}_live"] = {"elements": live}
     for pid, rows in history_rows.items():
         files[f"element-summary_{pid}"] = {"history": rows}
