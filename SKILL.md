@@ -62,7 +62,7 @@ Start with the last gameweek, then work through the decisions in order. That is 
    ```bash
    python3 scripts/fpl_solve.py --team-id <ID> --snapshot /tmp/snap.json > /tmp/solve.json
    ```
-   `recommendation` gives the plan, `plan_adjusted_gain` (projected gain over five gameweeks, discounted for the solver's optimism), `waiting_a_week_costs` (moving now against rolling and moving next week), and each move's `main_driver`. The solver proposes; these rules decide.
+   `recommendation` gives the plan, `plan_adjusted_gain` (projected gain over five gameweeks, discounted for the solver's optimism), `waiting_a_week_costs` (moving now against rolling and moving next week), `best_by_size` (the best adjusted gain for each number of transfers, to show what each extra one adds), and each move's `main_driver`. The solver proposes; these rules decide.
    - **Rolling is the default.** A free transfer doesn't have to be used, and a banked one gives more choice later. Recommend a move only when one of these holds, and name which:
      1. A red flag from step 1: injured, suspended, doubtful, a blank gameweek, or minutes falling for a reason team news confirms.
      2. The outgoing player is in `poor form` on `underlying_last_4` and the next 3–4 fixtures don't help.
@@ -107,13 +107,13 @@ python3 scripts/fpl_scorecard.py --team-id <ID> --calls-file ~/.fpl-brief/calls.
 
 and publish `/tmp/brief.html`. The renderer takes fixtures, form, xGI and the last gameweek from the snapshot, and the plan's gains and the roll-or-move paths from the solver, so don't retype numbers in the JSON. Give each decision a confidence of `strong`, `lean` or `coin flip`, and give each transfer a `reason`: `red flag`, `poor form` or `clearly better` (the three reasons in Step 3). The renderer checks the transfer rules and prints any break as a "Rule check" line on the page and on stderr: change the call rather than publish with one. Players it can't find are shown as "not in data": fix the name rather than leaving it. If the renderer fails, write the page yourself with the same sections.
 
-Keep it short enough to read on a phone. Use these sections, in this order, and leave out any with nothing to say:
+Keep it short enough to read on a phone. Use these sections, in this order. Leave out any section or line with nothing to say, rather than writing that it was skipped or unavailable (say so once under sources if it matters):
 
 1. The deadline in local time; points and rank on one line; bank and free transfers
 2. What to do: transfer or roll, captain, vice and chip, each with a confidence and a one-line reason
 3. Your team: the XI by position (the renderer draws a pitch) and the bench in order, with each flag on its player (a short tag, then one sentence under the pitch)
 4. Transfers: the move with its reason, bank sums and the solver's numbers, the roll-or-move paths, then one line each for form (only players whose returns and chances disagree) and price watch
-5. Also this week: one line each for chips and the top managers, and mini-leagues if any. Show the chip plan, which week each chip goes in, when a chip is due within two weeks or the chip deadline is six gameweeks away or fewer with a chip unused; warn if more chips are left than gameweeks
+5. Also this week: one short line each for chips and the top managers, and mini-leagues if any. Show the chip plan, which week each chip goes in, when a chip is due within two weeks or the chip deadline is six gameweeks away or fewer with a chip unused; warn if more chips are left than gameweeks
 6. Last week: one line on the captain and the blanks, then the strip (this gameweek's percentile, the last 5, advice value)
 7. Confidence and sources, with dates
 

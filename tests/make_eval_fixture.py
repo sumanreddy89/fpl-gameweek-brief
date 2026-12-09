@@ -199,11 +199,14 @@ def main(out):
             fixtures.append({"id": len(fixtures) + 1, "event": gw, "team_h": h, "team_a": a,
                              "team_h_difficulty": hd, "team_a_difficulty": ad, "finished": True,
                              "kickoff_time": kickoff})
-    for offset, rnd in enumerate(ROUNDS):
-        for h, a, hd, ad in rnd:
-            fixtures.append({"id": len(fixtures) + 1, "event": NEXT_GW + offset, "team_h": h, "team_a": a,
+    # The rest of the season, so no gameweek looks like a blank for want of data.
+    for gw in range(NEXT_GW, 39):
+        offset = gw - NEXT_GW
+        kickoff = (datetime(2026, 3, 14, 15, 0) + timedelta(weeks=offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for h, a, hd, ad in ROUNDS[offset % len(ROUNDS)]:
+            fixtures.append({"id": len(fixtures) + 1, "event": gw, "team_h": h, "team_a": a,
                              "team_h_difficulty": hd, "team_a_difficulty": ad, "finished": False,
-                             "kickoff_time": f"2026-03-{14 + 7 * offset:02d}T15:00:00Z"})
+                             "kickoff_time": kickoff})
     files["fixtures"] = fixtures
     match_of = {(f["event"], c): f for f in fixtures for c in (f["team_h"], f["team_a"])}
 

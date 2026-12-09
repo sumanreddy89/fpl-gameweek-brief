@@ -218,6 +218,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((rec["plan"], rec["roll_rule"]), (1, "two_questions"))
         self.assertGreater(rec["waiting_a_week_costs"], solve.TIMING_TIE)
         self.assertEqual(rec["plan_adjusted_gain"], best["adjusted_gain"])
+        self.assertEqual(rec["best_by_size"]["1"], best["adjusted_gain"])
         self.assertIn("Moving now beats rolling", rec["why"])
 
     def test_the_old_rule_is_one_setting_away(self):

@@ -435,6 +435,9 @@ def solve(args, src):
         if row["outs"] not in seen:
             seen.add(row["outs"])
             distinct.append(row)
+    best_by_size = {}
+    for row in distinct:
+        best_by_size.setdefault(len(row["ins"]), row["adjusted_gain"])
     choice, why = recommend(distinct, free, cap)
     keep = locked & set(squad)
     waiting = then_next(team, pool, (), (), None if free is None else min(cap, free + 1), 0, keep, must_buy)
@@ -550,6 +553,9 @@ def solve(args, src):
             # week costs, and what drives the gain (each plan's transfers carry main_driver).
             "plan_adjusted_gain": considered["adjusted_gain"] if considered else None,
             "waiting_a_week_costs": waiting_costs,
+            # The best adjusted gain for each number of transfers, so the brief can show what
+            # each extra transfer adds (it must add NOISE_FLOOR, or HIT_MARGIN with a hit).
+            "best_by_size": {str(n): g for n, g in sorted(best_by_size.items())},
         },
         "roll": roll,
         "two_step": two_step,

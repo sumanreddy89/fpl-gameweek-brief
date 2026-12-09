@@ -314,6 +314,11 @@ def render(snap, brief, solve=None, elite=None, outcomes=None):
             nums = [f'Adjusted gain <b>{plan["adjusted_gain"]:+.1f}</b> over {len((solve or {}).get("gameweeks") or []) or 5} GWs']
             if idx is not None and rec.get("plan") == idx + 1 and rec.get("waiting_a_week_costs") is not None:
                 nums.append(f'Waiting a week costs <b>{rec["waiting_a_week_costs"]:.1f}</b>')
+            sizes = rec.get("best_by_size") or {}
+            fewer = sizes.get(str(len(moves) - 1))
+            if len(moves) > 1 and fewer is not None:
+                nums.append(f'Transfer {len(moves)} adds <b>{plan["adjusted_gain"] - fewer:+.1f}</b> over the best '
+                            f'{len(moves) - 1}-transfer plan (needs 3)')
             a('<p class="nums">' + "".join(f"<span>{n}</span>" for n in nums) + "</p>")
 
         def names(ms):
