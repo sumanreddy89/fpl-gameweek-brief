@@ -9,8 +9,12 @@ estimated selling prices), the 15-man shape and the club limit.
 Projected gains run high, and a solver picks the largest, so every plan also shows an
 adjusted gain: the projected points gain times ADJUSTMENT, less any hit. ADJUSTMENT is
 what one projected point of gain has been worth in fpl_backtest.py's pair test. The
-recommendation is "roll" unless the best plan's adjusted gain is at least NOISE_FLOOR,
-and a plan with a hit also needs HIT_MARGIN more per hit.
+recommendation answers two questions. Is a move worth making at all? Only if the best
+plan's adjusted gain is at least NOISE_FLOOR (a plan with a hit also needs HIT_MARGIN
+more per hit). If so, now or next week? Moving now, then using next week's free
+transfers, is compared with rolling, then using them next week; moving wins if it is
+ahead by more than TIMING_TIE. ROLL_RULE switches back to the old rule, which applied
+the noise floor to that timing gap and so almost never moved at 1 free transfer.
 
 The solver proposes. SKILL.md's rules (rolling is the default, never buy a player
 running hot, same-club overlap) still decide, so each plan lists what they'd flag.
@@ -35,6 +39,13 @@ HIT = 4
 ADJUSTMENT = 0.71
 # From the same test; fpl_backtest.py prints what today's data would suggest next to these.
 NOISE_FLOOR = 3.0  # adjusted points: below this the preferred player scored more only 53-62% of the time
+# "two_questions": the noise floor decides whether a move is worth making; moving now
+# must then beat rolling by more than TIMING_TIE. "floor_on_gap": the old rule, moving
+# now must beat rolling by the noise floor. Chosen on reasoning and weak evidence: see
+# the README's "Rolling or moving" section for the replay table.
+ROLL_RULE = "two_questions"
+ROLL_RULES = ("two_questions", "floor_on_gap")
+TIMING_TIE = 0.5  # adjusted points: closer than this, roll
 PRICE_NEAR = 95  # % of the way to a price change, as fpl_daily's alerts use
 HIT_MARGIN = 5.0  # adjusted points beyond each hit: from there a hit paid for itself at least 65% of the time
 POOL = 30  # incoming players considered per position, by projected points
@@ -332,6 +343,8 @@ def parse_args(argv=None):
     ap.add_argument("--max-transfers", type=int, help="Most transfers in one plan (default: free transfers + 1, "
                     "at least 2, at most 5).")
     ap.add_argument("--plans", type=int, default=3, help="Plans to show besides roll (default 3).")
+    ap.add_argument("--roll-rule", choices=ROLL_RULES, help=f"How to choose between moving now and rolling "
+                    f"(default {ROLL_RULE}; see ROLL_RULE).")
     ap.add_argument("--data-dir", help="Read saved JSON instead of the live API.")
     ap.add_argument("--now", help="Override the current time (ISO 8601), for testing.")
     return ap.parse_args(argv)
@@ -431,15 +444,26 @@ def solve(args, src):
         moving = then_next(team, pool, best["outs"], best["ins"],
                            None if free is None else min(cap, max(free - len(best["ins"]), 0) + 1),
                            best["hits"], keep, must_buy)
-    # Rolling is the default: move now only if, with next week's free transfers counted on
-    # both sides, moving beats rolling by more than the noise floor. With the most transfers
-    # already banked, rolling wastes one, so that comparison doesn't apply.
-    if (moving and waiting and (free is None or free < cap)
-            and moving["adjusted_gain"] - waiting["adjusted_gain"] < NOISE_FLOOR):
-        why = (f"Roll: moving now and using next week's free transfers scores {moving['adjusted_gain']} "
-               f"adjusted; rolling and using them next week scores {waiting['adjusted_gain']}. That's within "
-               f"the noise floor of {NOISE_FLOOR}, so roll, the default.")
-        choice = None
+    # The move is worth making (recommend said so). Now or next week? Both paths use next
+    # week's free transfers. With the most transfers already banked, rolling wastes one, so
+    # the comparison doesn't apply.
+    rule = args.roll_rule or ROLL_RULE
+    # The plan the first question picked (worth making), or the best one when none is.
+    considered = distinct[choice] if choice is not None else (distinct[0] if distinct else None)
+    waiting_costs = None
+    if moving and waiting:
+        waiting_costs = round(moving["adjusted_gain"] - waiting["adjusted_gain"], 1)
+    if waiting_costs is not None and (free is None or free < cap):
+        needed = NOISE_FLOOR if rule == "floor_on_gap" else TIMING_TIE
+        if (waiting_costs < needed) if rule == "floor_on_gap" else (waiting_costs <= needed):
+            why = (f"Roll: the best plan is worth making ({distinct[choice]['adjusted_gain']} adjusted), but "
+                   f"moving now and then using next week's free transfers scores {moving['adjusted_gain']}, "
+                   f"against {waiting['adjusted_gain']} for rolling and moving next week. Waiting costs "
+                   f"{waiting_costs}, within the {needed} this rule ({rule}) asks for, so roll.")
+            choice = None
+        else:
+            why += (f" Moving now beats rolling and moving next week by {waiting_costs} adjusted "
+                    f"({moving['adjusted_gain']} against {waiting['adjusted_gain']}).")
     after_fall = {r["id"]: round(r["selling_price_after_fall"] * 10) for r in snapshot["squad"]
                   if r.get("selling_price_after_fall") is not None}
     shown = distinct[:args.plans]
@@ -520,7 +544,13 @@ def solve(args, src):
         "free_transfers": free,
         "bank": money(bank),
         "squad_source": snapshot.get("squad_source"),
-        "recommendation": {"plan": recommended, "why": why},
+        "recommendation": {
+            "plan": recommended, "why": why, "roll_rule": rule,
+            # What the brief's own gate needs: what the best plan is worth, what waiting a
+            # week costs, and what drives the gain (each plan's transfers carry main_driver).
+            "plan_adjusted_gain": considered["adjusted_gain"] if considered else None,
+            "waiting_a_week_costs": waiting_costs,
+        },
         "roll": roll,
         "two_step": two_step,
         "plans": plans,

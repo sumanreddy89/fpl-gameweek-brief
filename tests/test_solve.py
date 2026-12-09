@@ -212,9 +212,20 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(best["transfers"][0]["in"], "Player50")
         self.assertGreater(best["raw_gain"], best["adjusted_gain"])
         self.assertIn("no match data", " ".join(best["rule_checks"]))
-        # The same move is there next week, so moving now gains one week only: roll.
-        self.assertEqual(out["recommendation"]["plan"], "roll")
-        self.assertIn("noise floor", out["recommendation"]["why"])
+        # Worth making (above the floor), and moving now beats moving next week by more than
+        # the tie: move. The brief gets what its own gate needs.
+        rec = out["recommendation"]
+        self.assertEqual((rec["plan"], rec["roll_rule"]), (1, "two_questions"))
+        self.assertGreater(rec["waiting_a_week_costs"], solve.TIMING_TIE)
+        self.assertEqual(rec["plan_adjusted_gain"], best["adjusted_gain"])
+        self.assertIn("Moving now beats rolling", rec["why"])
+
+    def test_the_old_rule_is_one_setting_away(self):
+        out, _ = self.run_solver(self.scenario(), "--roll-rule", "floor_on_gap")
+        rec = out["recommendation"]
+        # Waiting costs less than the noise floor, so the old rule rolls the same move.
+        self.assertLess(rec["waiting_a_week_costs"], solve.NOISE_FLOOR)
+        self.assertEqual((rec["plan"], rec["roll_rule"]), ("roll", "floor_on_gap"))
 
     def test_at_the_cap_rolling_has_no_extra_value(self):
         out, _ = self.run_solver(self.scenario(), "--free-transfers", "5")
@@ -242,24 +253,24 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("Player50 (£5.0m) is 98% of the way to a rise", line)
         self.assertIn("would leave £", line)
 
-    def test_rolling_wins_unless_moving_now_clears_the_floor(self):
-        # Two forwards out for two gameweeks: the bench covers them, so moving now is within
-        # the noise floor of moving next week, and the call is to roll.
-        two = ["--availability", "Player13=10-11:0", "--availability", "Player14=10-11:0"]
-        out, _ = self.run_solver(self.scenario(), *two)
-        steps = out["two_step"]
-        self.assertLess(steps["plan_then_next_gw"]["adjusted_gain"] - steps["roll_then_next_gw"]["adjusted_gain"],
-                        solve.NOISE_FLOOR)
-        self.assertEqual(out["recommendation"]["plan"], "roll")
-        # All three out for the rest of the horizon: a 0-point forward must start every week
-        # until the move is made, so moving now clears the floor.
-        three = two[:2] + ["--availability", "Player14=10-13:0", "--availability", "Player15=10-13:0",
-                           "--availability", "Player13=10-13:0"]
-        out, _ = self.run_solver(self.scenario(), *three)
-        steps = out["two_step"]
-        self.assertGreaterEqual(steps["plan_then_next_gw"]["adjusted_gain"] - steps["roll_then_next_gw"]["adjusted_gain"],
-                                solve.NOISE_FLOOR, steps)
-        self.assertEqual(out["recommendation"]["plan"], steps["plan_then_next_gw"]["now"])
+    def test_roll_when_waiting_a_week_costs_nothing(self):
+        # Player50's club blanks in GW10: buying him now or next week scores the same, so the
+        # move is worth making but not yet.
+        s = self.scenario()
+        s.fixtures = [f for f in s.fixtures if not (f.get("event") == 10 and 6 in (f["team_h"], f["team_a"]))]
+        out, _ = self.run_solver(s)
+        rec = out["recommendation"]
+        self.assertGreaterEqual(rec["plan_adjusted_gain"], solve.NOISE_FLOOR)
+        self.assertLessEqual(rec["waiting_a_week_costs"], solve.TIMING_TIE)
+        self.assertEqual(rec["plan"], "roll")
+        self.assertIn("Waiting costs", rec["why"])
+
+    def test_no_move_below_the_floor_whatever_the_timing(self):
+        out, _ = self.run_solver(self.scenario(), "--ignore", "Player50")
+        rec = out["recommendation"]
+        self.assertEqual(rec["plan"], "roll")
+        self.assertLess(rec["plan_adjusted_gain"] or 0, solve.NOISE_FLOOR)
+        self.assertIsNone(rec["waiting_a_week_costs"])
 
     def test_each_move_says_what_drives_it_and_rolling_has_a_value(self):
         out, _ = self.run_solver(self.scenario())

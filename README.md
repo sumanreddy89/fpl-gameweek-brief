@@ -115,7 +115,22 @@ It needs one `event/<gw>/live/` request per finished gameweek. Those are cached 
 
 Projected gains run high, and a solver picks the biggest, which are the likeliest overestimates. The backtest's pair test measured what a projected gain has been worth: one projected point has turned into about 0.7–0.8 real points. So every plan shows its raw gain and an adjusted gain (the projected gain × 0.71, then minus any hit). The solver recommends rolling unless the adjusted gain is at least 3, the point below which the player the model preferred outscored the other only 53–62% of the time. A plan with a −4 hit must also add 5 more adjusted points per hit than the best plan with fewer hits. From there, past hits paid for themselves at least two times in three. `fpl_backtest.py` prints the factor and both thresholds that today's data would suggest, next to the ones in use.
 
-Each transfer says what drives its gain: minutes (including FPL's flag or your override), points per match, or fixtures. Rolling isn't scored as zero either. The solver compares two paths over the same gameweeks: roll now and then make the best free transfers next gameweek, or make the best plan now and then use next week's free transfer. Unless moving now beats rolling by the noise floor, it recommends rolling, the brief's default. If the same move will still be there next week, moving now usually gains only one week's points, so in practice the solver moves now mainly when someone can't play.
+Each transfer says what drives its gain: minutes (including FPL's flag or your override), points per match, or fixtures. Rolling isn't scored as zero either. The recommendation answers two questions. Is a move worth making at all? Only if the best plan's adjusted gain over five weeks reaches the noise floor. If it is, now or next week? The solver compares two paths over the same gameweeks: move now, then use next week's free transfer; or roll, then make the best free transfers next week. It takes the higher, and a gap of 0.5 or less goes to rolling. Rolling wins when next week's best plan needs both transfers together, for budget or because it's a different pair, or when the player to buy doesn't play this week. The output gives the plan's adjusted gain, what waiting a week costs (`waiting_a_week_costs`), and what drives each move, so the brief can apply its own rules: a move needs a named reason, and team news can argue for waiting.
+
+#### Rolling or moving: why this rule
+
+The first version applied the noise floor (3 points, calibrated on five-week gains) to the gap between moving now and moving next week. That gap is roughly one gameweek's share of the gain, so it almost never reached 3: at 1 free transfer the solver rolled in 60 of 60 replayed decisions, whatever the move was worth. The current rule puts the floor on the gain and compares the timing on equal terms. `ROLL_RULE` in `fpl_solve.py` (or `--roll-rule floor_on_gap`) switches back.
+
+**The choice rests on reasoning plus weak evidence.** Replayed at past deadlines (GW5–10) on 15 managers ranked 100,000–2,000,000, scored on actual points over five weeks against never moving, with standard errors by manager:
+
+| Free transfers | Decisions | Old rule | Current rule | Difference |
+|---|---|---|---|---|
+| 1 | 44 | +3.4 ±2.4, moves 0 | +4.7 ±3.0, moves 37 | +1.3 ±1.4 |
+| 2 | 26 | +7.2 ±4.2, moves 19 | +9.1 ±4.5, moves 26 | +1.9 ±0.9 |
+| 3 or more | 20 | +23.7 ±6.7, moves 20 | the same | 0 |
+| all | 90 | +10.1 ±2.5, moves 39 | +11.2 ±2.7, moves 83 | +1.1 ±0.8 |
+
+No gap reaches two standard errors, and among today's top 200 the rules don't differ. The replay can't see team news, the main real reason to wait a week, and 90 decisions from 15 managers can't separate rules a point or two apart. Separately, when the old rule rolled, those managers' own moves at the same deadline beat it by 3.9 ±2.3.
 
 The solver only proposes. The brief's rules (rolling is the default, never buy a player running hot, same-club overlap) still decide, so each plan lists what those rules would flag. Chips are out of scope.
 
@@ -184,6 +199,7 @@ The skill uses the open Agent Skills layout: a folder containing a `SKILL.md`. A
 - **Price predictions are a guide.** FPL's predictor doesn't guarantee a price change.
 - **Projections run high at the top.** The players the model rates highest have scored about 13% less than it projected. That's why the solver discounts every gain before it recommends a move, and why a projection is never quoted as a forecast.
 - **The model is good at who plays, not at what they score.** Most of its edge comes from predicting minutes. Once a player is on the pitch for 60+ minutes, one week's points are close to luck, and no model here ranks them much better than chance. Trust it over five weeks, not one, and tell it team news it can't know with `--availability`.
+- **The solver checks the brief's judgment; it doesn't replace it.** At the same deadline, the solver's call was no better than what managers ranked 100,000 to 2,000,000 chose themselves: −1.9 ±1.9 points per decision over five weeks. They had team news it couldn't see.
 - **The solver helps a strong squad least.** Replayed on real managers' squads at past deadlines, its plans gained about what it predicted for managers ranked 100,000 to 2,000,000. For today's top 200 they lost points against doing nothing. For a squad that is already very strong, the solver's edge is small and can be negative. That group was also chosen in a way that favours doing nothing: they're at the top because the squads they had did well afterwards.
 
 ## Tests
