@@ -56,6 +56,7 @@ fpl-gameweek-brief/
 │   ├── fpl_snapshot.py      # pulls and trims the public FPL data
 │   ├── fpl_daily.py         # says if a brief or note is due and flags price moves
 │   ├── fpl_leagues.py       # compares your picks with your mini-leagues
+│   ├── fpl_model.py         # projected points per player per gameweek
 │   ├── fpl_backtest.py      # scores points predictions on gameweeks already played
 │   ├── render_brief.py      # turns the agent's decisions into the brief page
 │   └── fpl_scorecard.py     # scores past calls against the real points
@@ -67,7 +68,7 @@ fpl-gameweek-brief/
     └── brief.json           # the decisions file render_brief.py reads
 ```
 
-`fpl_snapshot.py` exists because FPL's main data file is several megabytes, which is too big for most agents to read whole. The script cuts it down to about 40 KB: your squad with recent minutes, set-piece roles and estimated selling prices, fixtures, chips, an estimate of your free transfers, blank and double gameweeks, and the best transfer candidates you can afford in each position, ranked over the coming fixtures. It also reviews the last gameweek: for the captain and every blank, it compares goals and assists with expected goal involvement (xGI) to tell bad luck from bad form.
+`fpl_snapshot.py` exists because FPL's main data file is several megabytes, which is too big for most agents to read whole. The script cuts it down to about 80 KB: your squad with recent minutes, set-piece roles and estimated selling prices, fixtures, chips, an estimate of your free transfers, blank and double gameweeks, and the best transfer candidates you can afford in each position, ranked by projected points over the next five gameweeks (see [Projections](#projections)). It also reviews the last gameweek: for the captain and every blank, it compares goals and assists with expected goal involvement (xGI) to tell bad luck from bad form.
 
 `render_brief.py` draws the brief as one consistent phone page (your moves, the last-gameweek review, the XI on a pitch, form bars) from the agent's decisions in a small JSON file and the snapshot's numbers.
 
@@ -86,6 +87,23 @@ Useful options:
 | `--candidates 6` | How many transfer candidates to list per position |
 | `--min-minutes 450` | Leaves out candidates with fewer season minutes than this, so one big game doesn't top the list |
 | `--data-dir DIR` | Reads saved JSON files instead of the live API, for offline testing |
+
+## Projections
+
+`fpl_model.py` estimates each player's expected points for each of the next five gameweeks, one fixture at a time, using FPL's scoring rules for his position:
+
+- **Minutes.** How often he has played 60+ minutes, and how often he came off the bench, over his club's matches so far. Recent matches count most (a half-life of 3 gameweeks), because injuries and new signings change who plays quickly.
+- **Attack.** His xG and xA per 90, scaled by how many chances the opponent concedes, times the points for a goal (10 GK, 6 DEF, 5 MID, 4 FWD) or an assist (3).
+- **Clean sheet and goals conceded.** His club's chance of keeping a clean sheet, from its xG against and the opponent's xG for, with a league-wide home advantage.
+- **The rest.** Saves for goalkeepers, defensive contribution (2 points at 10+ for defenders, 12+ for midfielders and forwards), bonus and yellow cards, each from his own rate.
+
+Two kinds of shrinkage stop a few big games from making a star. Every per-90 rate starts as 450 minutes at his position's average. Each club's xG for and against starts as six average matches, so club strength means little in August and much more by December. The parameters were set from the rules and football priors, not fitted to results. The snapshot then scales each week by FPL's chance of playing, assuming a flagged player is fully fit four gameweeks later.
+
+It needs one `event/<gw>/live/` request per finished gameweek. Those are cached on disk for the day. If they can't be read, the snapshot falls back to the old heuristic and lists that under `data_gaps`.
+
+**How well it does.** `python3 scripts/fpl_backtest.py` predicts every regular player's points for GW5 onwards, using only earlier gameweeks, and compares the model with the old heuristic, two "last 4" averages and a flat "everyone scores 2" guess. On 2026/27 GW5–14 it had the best RMSE and rank correlation at every horizon from 1 to 5 weeks ahead, and it beat both "last 4" baselines on both measures in every gameweek. Its rank correlation was 0.42 one week ahead and 0.35 five weeks ahead, against 0.35 and 0.31 for "last 4 gameweeks". Across all its predictions it runs about 2% high, though its top tenth ran about 13% high. Most of its edge in a single week comes from predicting minutes. Among players who did play 60+ minutes, no model ranks one week's points much better than chance. Run the backtest for the current numbers. They are estimates for comparing players, not forecasts.
+
+**Two things the FPL API doesn't make obvious.** This season `ep_next` (FPL's own expected points) equals `form` for every available player: it is simply points per match over the last 30 days. And the club strength fields in `bootstrap-static` are empty: `strength` is null and every `strength_attack_*` and `strength_defence_*` is 0, with only the coarse `strength_overall_*` (2–5) filled in. That's why club strength here comes from match xG.
 
 ## Mini-leagues and daily checks
 

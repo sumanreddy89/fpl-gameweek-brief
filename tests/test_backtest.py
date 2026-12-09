@@ -149,7 +149,7 @@ class Scoring(unittest.TestCase):
         s = season({1: {gw: 2 for gw in range(1, GWS + 1)}, 2: {1: 2, 5: 2}})
         self.assertTrue(s.is_regular(1, 4))
         self.assertFalse(s.is_regular(2, 5))
-        report, counts = bt.backtest(s, horizon=2)
+        report, counts, _ = bt.backtest(s, horizon=2)
         self.assertEqual(counts, {"1": 4, "2": 3})  # player 1 only, GW5-8 and GW6-8
         self.assertEqual(report["last_4_gameweeks"]["by_weeks_ahead"]["1"]["mae"], 0.0)
 
@@ -171,8 +171,8 @@ class EndToEnd(unittest.TestCase):
             bt.main(["--data-dir", folder, "--horizon", "3"])
         report = json.loads(out.getvalue())
         self.assertEqual(report["gameweeks_predicted"], "GW5-8")
-        self.assertEqual(set(report["models"]), {"heuristic", "last_4_gameweeks", "last_4_apps",
-                                                 "everyone_scores_2"})
+        self.assertEqual(set(report["models"]), {"model", "heuristic", "last_4_gameweeks",
+                                                 "last_4_apps", "everyone_scores_2"})
         self.assertEqual(set(report["models"]["heuristic"]["by_weeks_ahead"]), {"1", "2", "3"})
         self.assertNotIn("rank_correlation", report["models"]["everyone_scores_2"]["by_weeks_ahead"]["1"])
 

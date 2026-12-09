@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -40,8 +41,10 @@ DEFAULT_CLUB_LIMIT = 3
 HIT_COST = 4
 RETRY_STATUS = {429, 500, 502, 503, 504}
 ATTEMPTS = 3
-# How a later fixture's FPL difficulty scales a player's expected points.
+# How a later fixture's FPL difficulty scales a player's expected points (the fallback projection).
 FDR_WEIGHT = {1: 1.25, 2: 1.1, 3: 1.0, 4: 0.85, 5: 0.7}
+PROJECTION_WEEKS = 5
+LIVE_PAUSE = 0.5  # seconds between requests for past gameweeks
 
 
 class FetchError(Exception):
@@ -179,7 +182,8 @@ def fixtures_for(team_id, gws, fixtures, teams):
 
 
 def projected_points(e, gws, fixtures, last_gw):
-    """A rough points total across the horizon, for ranking only.
+    """The old ranking heuristic, now only a fallback when past gameweeks can't be read.
+    fpl_backtest.py scores it against fpl_model.py.
 
     The next gameweek uses FPL's own ep_next. Later gameweeks use the average of
     form and points per game, scaled by share of minutes and fixture difficulty.
@@ -217,7 +221,7 @@ def price_outlook(e):
             "locked_until": e.get("price_change_locked_until")}
 
 
-def player_row(e, teams, fixtures, gws, last_gw):
+def player_row(e, teams, fixtures, gws, last_gw, projection=None):
     return {
         "id": e["id"],
         "name": e["web_name"],
@@ -232,7 +236,7 @@ def player_row(e, teams, fixtures, gws, last_gw):
         "form": float(e["form"]),
         "points_per_game": number(e, "points_per_game"),
         "ep_next": float(e["ep_next"] or 0),
-        "projected_horizon": projected_points(e, gws, fixtures, last_gw),
+        "projection": projection,
         "total_points": e["total_points"],
         "minutes": e["minutes"],
         "starts": e.get("starts"),
@@ -576,6 +580,59 @@ def parse_squad(text, elements, by_id, teams=None):
     return ids
 
 
+class Projections:
+    """Expected points for the next PROJECTION_WEEKS gameweeks, from fpl_model.py.
+
+    Needs one event/<gw>/live/ request per finished gameweek; those are cached on disk for
+    the day, because a finished gameweek doesn't change. If they can't be read, every
+    projection falls back to the old heuristic and says so."""
+
+    def __init__(self, src, boot, fixtures, gws, next_gw, final_gw, data_dir=None):
+        import fpl_model  # here, not at the top: fpl_model imports this module
+        self.model = fpl_model
+        self.fixtures, self.gws, self.last_gw = fixtures, gws, next_gw - 1
+        self.weeks = [g for g in range(next_gw, next_gw + PROJECTION_WEEKS) if g <= final_gw]
+        self.by_id = {e["id"]: e for e in boot["elements"]}
+        self.cache = {}
+        self.gap = None
+        finished = [ev["id"] for ev in boot["events"] if ev.get("finished") and ev.get("data_checked", True)]
+        live_src = src if data_dir else Source(
+            cache_dir=os.path.join(tempfile.gettempdir(), f"fpl-cache-{datetime.now().date()}"),
+            pause=LIVE_PAUSE)
+        try:
+            live = {gw: live_src.get(f"event/{gw}/live/") for gw in finished}
+        except FetchError:
+            live = None
+        if not finished or live is None:
+            self.projector = None
+            self.gap = ("Past gameweeks couldn't be read, so projections use the old heuristic "
+                        "(ep_next plus form scaled by fixture difficulty), which predicts worse.")
+        else:
+            self.projector = fpl_model.Projector(fpl_model.Season(boot, fixtures, live), max(finished))
+
+    def __call__(self, pid):
+        if pid not in self.cache:
+            self.cache[pid] = self._project(pid)
+        return self.cache[pid]
+
+    def _project(self, pid):
+        e = self.by_id[pid]
+        if self.projector is None:
+            return {"method": "heuristic", "total": projected_points(e, self.gws, self.fixtures, self.last_gw),
+                    "gameweeks": f"GW{self.gws[0]}-{self.gws[-1]}" if self.gws else None}
+        prof = self.projector.profile(pid)
+        points, clean_sheets = [], []
+        for ahead, gw in enumerate(self.weeks, 1):
+            expected, clean_sheet = self.projector.gameweek(pid, gw)
+            points.append(round(expected * self.model.availability(e, ahead), 1))
+            clean_sheets.append(None if clean_sheet is None else round(100 * clean_sheet))
+        out = {"method": "model", "total": round(sum(points), 1), "by_gw": points,
+               "minutes": round(prof.minutes), "starts_60_pct": round(100 * prof.p60)}
+        if prof.pos in ("GK", "DEF"):
+            out["clean_sheet_pct"] = clean_sheets
+        return out
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--team-id", type=int, required=True)
@@ -625,6 +682,9 @@ def build_snapshot(args, src):
     gws = [g for g in range(next_gw, next_gw + args.horizon) if g <= final_gw]
 
     data_gaps = []
+    project = Projections(src, boot, fixtures, gws, next_gw, final_gw, args.data_dir)
+    if project.gap:
+        data_gaps.append(project.gap)
     fh_weeks = free_hit_weeks(history)
     started = entry.get("started_event", 1)
     locked = locked_squad(src, args.team_id, last_gw, fh_weeks) if last_gw >= 1 else None
@@ -708,7 +768,7 @@ def build_snapshot(args, src):
     squad = []
     missing_history = []
     for i, pid in enumerate(order, 1):
-        row = player_row(by_id[pid], teams, fixtures, gws, last_gw)
+        row = player_row(by_id[pid], teams, fixtures, gws, last_gw, project(pid))
         row["slot"] = i if not args.squad else None
         row["role"] = ("captain" if pid == captain else
                        "vice" if pid == vice else None)
@@ -761,7 +821,7 @@ def build_snapshot(args, src):
     for pt, label in POS.items():
         pool = [e for e in elements if e["element_type"] == pt and e["id"] not in owned
                 and e["status"] == "a" and e["minutes"] >= args.min_minutes]
-        pool.sort(key=lambda e: projected_points(e, gws, fixtures, last_gw), reverse=True)
+        pool.sort(key=lambda e: project(e["id"])["total"], reverse=True)
         chosen = []
         for e in pool:
             options = None
@@ -769,7 +829,7 @@ def build_snapshot(args, src):
                 options = replaceable_by(e, order, by_id, selling, bank, club_counts, club_limit)
                 if apply_budget and not options:
                     continue
-            row = player_row(e, teams, fixtures, gws, last_gw)
+            row = player_row(e, teams, fixtures, gws, last_gw, project(e["id"]))
             row["can_replace"] = options
             # Teammates already owned: they share every fixture, so a second one adds
             # little cover and a lot of correlation.
@@ -822,7 +882,12 @@ def build_snapshot(args, src):
         "candidates": candidates,
         "data_gaps": data_gaps or None,
         "fdr_key": "Fixture number is FPL difficulty, 1 easy to 5 hard.",
-        "projection_key": "projected_horizon is a rough ranking heuristic, not a forecast.",
+        "projection_gameweeks": project.weeks if project.projector else None,
+        "projection_key": ("projection.by_gw is expected points in each of projection_gameweeks (total "
+                           "is their sum), minutes the expected minutes a match and starts_60_pct how "
+                           "often he plays 60+. FPL's chance of playing is already allowed for. It is "
+                           "an estimate for sorting players and comparing moves, not a forecast to "
+                           "quote; fpl_backtest.py shows how well it has done."),
     }
 
 

@@ -71,12 +71,15 @@ class Scenario:
         self.transfers = []
         self.picks = {9: picks(SQUAD_IDS)}
         self.summaries = {}
+        self.live = {}  # gw -> event/<gw>/live/ data; with none, projections fall back
+        self.finished = []  # gameweeks marked finished in bootstrap-static
 
     def write(self):
         boot = {
             "teams": [{"id": t, "short_name": f"T{t}"} for t in range(1, 7)],
             "elements": self.elements,
-            "events": [{"id": g, "deadline_time": f"2026-{2 if g < 10 else 3:02d}-{g:02d}T11:00:00Z"}
+            "events": [{"id": g, "deadline_time": f"2026-{2 if g < 10 else 3:02d}-{g:02d}T11:00:00Z",
+                        "finished": g in self.finished, "data_checked": g in self.finished}
                        for g in range(1, 14)],
             "chips": [{"name": "wildcard", "start_event": 2, "stop_event": 19}],
             "game_settings": {"squad_team_limit": 3, "max_extra_free_transfers": 4},
@@ -88,6 +91,8 @@ class Scenario:
             files[f"entry_{TEAM}_event_{gw}_picks"] = data
         for pid, data in self.summaries.items():
             files[f"element-summary_{pid}"] = data
+        for gw, data in self.live.items():
+            files[f"event_{gw}_live"] = data
         for name, data in files.items():
             with open(os.path.join(self.dir, name + ".json"), "w", encoding="utf-8") as f:
                 json.dump(data, f)
@@ -364,6 +369,66 @@ class Candidates(unittest.TestCase):
                    "team_h_difficulty": 3, "team_a_difficulty": 3}]
         self.assertGreater(fpl.projected_points(e, [10, 11], played, 9),
                            fpl.projected_points(e, [10, 11], [], 9))
+
+
+def live_gameweek(rows):
+    """event/<gw>/live/ data: rows of (player id, fixture id, minutes, xG)."""
+    return {"elements": [
+        {"id": pid, "stats": {"minutes": mins, "total_points": 2 if mins else 0, "expected_goals": str(xg),
+                              "expected_assists": "0", "saves": 0, "bonus": 0, "yellow_cards": 0},
+         "explain": [{"fixture": fid, "stats": [{"identifier": "minutes", "value": mins, "points": 2}]}]
+         if mins else []}
+        for pid, fid, mins, xg in rows]}
+
+
+class Projection(unittest.TestCase):
+    def played_scenario(self):
+        """GW1-9 played: everyone in the squad plays 90 a week, Player13 (FWD, club 3) has 0.6 xG."""
+        s = Scenario()
+        boot_events = [g for g in range(1, 10)]
+        for gw in boot_events:
+            s.fixtures += [
+                {"id": gw * 10 + 1, "event": gw, "team_h": 1, "team_a": 2, "team_h_difficulty": 3,
+                 "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"},
+                {"id": gw * 10 + 2, "event": gw, "team_h": 3, "team_a": 4, "team_h_difficulty": 3,
+                 "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"},
+                {"id": gw * 10 + 3, "event": gw, "team_h": 5, "team_a": 6, "team_h_difficulty": 3,
+                 "team_a_difficulty": 3, "kickoff_time": f"2026-01-{gw:02d}T15:00:00Z"},
+            ]
+            fixture_of = {1: gw * 10 + 1, 2: gw * 10 + 1, 3: gw * 10 + 2, 4: gw * 10 + 2, 5: gw * 10 + 3}
+            s.live[gw] = live_gameweek([(e["id"], fixture_of[e["team"]], 90, 0.6 if e["id"] == 13 else 0.1)
+                                        for e in s.elements if e["team"] in fixture_of])
+        s.finished = boot_events
+        return s
+
+    def test_squad_gets_five_gameweeks_from_the_model(self):
+        out = self.played_scenario().run()
+        p = next(r for r in out["squad"] if r["id"] == 13)["projection"]
+        self.assertEqual(p["method"], "model")
+        self.assertEqual(out["projection_gameweeks"], [10, 11, 12, 13])  # GW13 is the last one
+        self.assertEqual(len(p["by_gw"]), 4)
+        self.assertEqual(p["minutes"], 90)
+        self.assertAlmostEqual(p["total"], sum(p["by_gw"]), places=1)
+        self.assertNotIn("Past gameweeks", " ".join(out["data_gaps"] or []))
+        striker = next(r for r in out["squad"] if r["id"] == 14)["projection"]  # same position, 0.1 xG
+        self.assertGreater(p["total"], striker["total"])
+
+    def test_defenders_show_their_clean_sheet_chance(self):
+        out = self.played_scenario().run()
+        p = next(r for r in out["squad"] if r["pos"] == "DEF")["projection"]
+        self.assertTrue(all(0 < pct < 100 for pct in p["clean_sheet_pct"]))
+
+    def test_injury_news_cuts_the_next_gameweek_most(self):
+        s = self.played_scenario()
+        s.elements[12].update(status="d", chance_of_playing_next_round=25)
+        p = next(r for r in s.run()["squad"] if r["id"] == 13)["projection"]["by_gw"]
+        self.assertLess(p[0], p[1])
+        self.assertLess(p[1], p[3])
+
+    def test_without_past_gameweeks_it_falls_back_and_says_so(self):
+        out = Scenario().run()
+        self.assertEqual(out["squad"][0]["projection"]["method"], "heuristic")
+        self.assertIn("Past gameweeks couldn't be read", " ".join(out["data_gaps"]))
 
 
 class RecentMatches(unittest.TestCase):

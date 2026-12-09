@@ -3,11 +3,18 @@
 
 For each finished gameweek, every regular player's points are predicted from earlier
 gameweeks only, by each model below, and compared with what he actually scored. The
-report gives the mean absolute error (MAE, average points a prediction is off by),
-RMSE, bias and rank correlation for predictions 1 to 5 gameweeks ahead, and the next
-week's MAE by position and by gameweek.
+report gives, for predictions 1 to 5 gameweeks ahead:
+
+  - mean absolute error (MAE, average points a prediction is off by), RMSE, bias and
+    rank correlation, for every regular and for those who then played 60+ minutes
+  - the decision test: in each position, how many points the model's top 20 players
+    actually scored over the next 5 gameweeks
+  - calibration: predicted against actual points by tenth of the predictions
+  - how many gameweeks each model beats each baseline in, and the ship test
 
 Models:
+  model            fpl_model.py: minutes, xG and xA per 90, clean-sheet chance from
+                   club xG for and against, and the rest of FPL's scoring rules.
   heuristic        fpl_snapshot.projected_points, the number the snapshot ranks
                    transfer candidates by, fed with form, points per game and minutes
                    rebuilt as they stood at each deadline. Next week is FPL's ep_next,
@@ -20,6 +27,9 @@ Models:
 
 everyone_scores_2 is a reference, not a model: 2 points a match for everyone. It
 can't tell players apart, so a model worth using must beat it.
+
+The ship test for the model: at every horizon from 1 to 5 gameweeks, better rank
+correlation and RMSE than both baselines, and better RMSE than everyone_scores_2.
 
 A regular player played in at least 2 of his club's last 4 gameweeks before the
 prediction. Blank gameweeks predict 0 and double gameweeks count both matches.
@@ -37,99 +47,17 @@ import json
 import os
 import sys
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import date
 
+import fpl_model as model
 import fpl_snapshot as snap
+from fpl_model import Season  # noqa: F401  (tests and callers build a Season from here)
 
-FORM_DAYS = 30
 HORIZON = 5
 WINDOW = 4
 MIN_APPEARANCES = 2
-
-
-def parse_time(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
-
-
-class Season:
-    """Every player's points per match in the finished gameweeks, and the schedule.
-
-    Methods that look at results take `upto`, the last gameweek a prediction may see,
-    so a model can't read the gameweek it is predicting."""
-
-    def __init__(self, boot, fixtures, live):
-        self.players = {e["id"]: e for e in boot["elements"]}
-        self.teams = {t["id"]: t["short_name"] for t in boot["teams"]}
-        self.deadlines = {ev["id"]: parse_time(ev["deadline_time"]) for ev in boot["events"]}
-        self.fixtures = fixtures
-        self.fixture_by_id = {f["id"]: f for f in fixtures if "id" in f}
-        self.finished = sorted(live)
-        # matches[pid][gw] = [(fixture id, minutes, points)]; gw_points[pid][gw] = total
-        self.matches, self.gw_points, self.gw_stats = {}, {}, {}
-        for gw, data in live.items():
-            for row in data.get("elements", []):
-                pid = row["id"]
-                if pid not in self.players:
-                    continue
-                per_fixture = []
-                for part in row.get("explain", []):
-                    stats = {s["identifier"]: s for s in part.get("stats", [])}
-                    minutes = stats.get("minutes", {}).get("value", 0)
-                    points = sum(s.get("points", 0) + s.get("points_modification", 0)
-                                 for s in part.get("stats", []))
-                    per_fixture.append((part.get("fixture"), minutes, points))
-                self.matches.setdefault(pid, {})[gw] = per_fixture
-                self.gw_points.setdefault(pid, {})[gw] = row.get("stats", {}).get("total_points", 0)
-                self.gw_stats.setdefault(pid, {})[gw] = row.get("stats", {})
-
-    def games_in(self, pid, gw):
-        """The player's club's matches in a gameweek: [(opponent, is_home, difficulty)]."""
-        return snap.team_fixtures(self.players[pid]["team"], gw, self.fixtures)
-
-    def club_gameweeks(self, pid, upto):
-        """Finished gameweeks up to `upto` in which the player's club played."""
-        return [gw for gw in self.finished if gw <= upto and self.games_in(pid, gw)]
-
-    def appearances(self, pid, upto):
-        """(gameweek, minutes, points) for each match he played in, oldest first."""
-        out = []
-        for gw in self.finished:
-            if gw > upto:
-                break
-            for _, minutes, points in self.matches.get(pid, {}).get(gw, []):
-                if minutes > 0:
-                    out.append((gw, minutes, points))
-        return out
-
-    def points(self, pid, gw):
-        return self.gw_points.get(pid, {}).get(gw, 0)
-
-    def minutes(self, pid, upto):
-        return sum(m for _, m, _ in self.appearances(pid, upto))
-
-    def is_regular(self, pid, upto, window=WINDOW, needed=MIN_APPEARANCES):
-        recent = self.club_gameweeks(pid, upto)[-window:]
-        played = {gw for gw, _, _ in self.appearances(pid, upto)}
-        return len(recent) == window and len(played.intersection(recent)) >= needed
-
-    def form(self, pid, upto, at):
-        """FPL's form at time `at`: points per club match over the last 30 days."""
-        since = at - timedelta(days=FORM_DAYS)
-        team = self.players[pid]["team"]
-        games = [f for f in self.fixtures
-                 if f.get("event") is not None and f["event"] <= upto and f["event"] in self.finished
-                 and team in (f["team_h"], f["team_a"])
-                 and since < (parse_time(f.get("kickoff_time")) or since) <= at]
-        if not games:
-            return 0.0
-        ids = {f["id"] for f in games}
-        total = sum(points for gw in self.finished if gw <= upto
-                    for fid, _, points in self.matches.get(pid, {}).get(gw, []) if fid in ids)
-        return round(total / len(games), 1)
-
-    def points_per_game(self, pid, upto):
-        apps = self.appearances(pid, upto)
-        return round(sum(p for _, _, p in apps) / len(apps), 1) if apps else 0.0
+TOP_N = 20
+PLAYED = 60
 
 
 def predict_heuristic(season, pid, upto, target):
@@ -162,16 +90,20 @@ def predict_last_appearances(season, pid, upto, target, window=WINDOW):
     return sum(p for _, _, p in apps) / len(apps) * len(games)
 
 
+def predict_model(season, pid, upto, target):
+    projectors = season.__dict__.setdefault("_projectors", {})
+    if upto not in projectors:
+        projectors[upto] = model.Projector(season, upto)
+    return projectors[upto].gameweek(pid, target)[0]
+
+
 def predict_constant(season, pid, upto, target, per_match=2.0):
     """A reference, not a model: everyone scores 2 a match, about a regular's median."""
     return per_match * len(season.games_in(pid, target))
 
 
-MODELS = {
-    "heuristic": predict_heuristic,
-    "last_4_gameweeks": predict_last_gameweeks,
-    "last_4_apps": predict_last_appearances,
-}
+BASELINES = {"last_4_gameweeks": predict_last_gameweeks, "last_4_apps": predict_last_appearances}
+MODELS = {"model": predict_model, "heuristic": predict_heuristic, **BASELINES}
 REFERENCE = {"everyone_scores_2": predict_constant}
 
 
@@ -211,13 +143,124 @@ def summarise(pairs):
             "bias": round(sum(errors) / len(errors), 3)}
 
 
-def backtest(season, models=None, horizon=HORIZON, first_gw=WINDOW + 1):
-    """Scores per model by weeks ahead, and the next week's MAE by position and gameweek.
+def mean_rank_correlation(rows):
+    """Rank correlation within each predicted gameweek, averaged: what matters for a
+    transfer is the order of the players that week."""
+    per_gw = {}
+    for r in rows:
+        per_gw.setdefault(r["target"], []).append(r)
+    values = [rank_correlation([r["pred"] for r in rs], [r["actual"] for r in rs]) for rs in per_gw.values()]
+    values = [v for v in values if v is not None]
+    return round(sum(values) / len(values), 3) if values else None
 
-    Rank correlation is worked out within each predicted gameweek and then averaged,
-    because what matters for a transfer is the order of the players that week."""
+
+def scores(rows, ranked=True):
+    out = summarise([(r["pred"], r["actual"]) for r in rows])
+    if out is not None and ranked:
+        out["rank_correlation"] = mean_rank_correlation(rows)
+    return out
+
+
+def calibration(rows, bins=10):
+    """Mean predicted against mean actual points in each tenth of the predictions, lowest first."""
+    rows = sorted(rows, key=lambda r: r["pred"])
+    out = []
+    for i in range(bins):
+        part = rows[len(rows) * i // bins:len(rows) * (i + 1) // bins]
+        if part:
+            out.append({"predicted": round(sum(r["pred"] for r in part) / len(part), 2),
+                        "actual": round(sum(r["actual"] for r in part) / len(part), 2), "n": len(part)})
+    total_pred = sum(r["pred"] for r in rows)
+    ratio = round(total_pred / sum(r["actual"] for r in rows), 3) if rows and any(r["actual"] for r in rows) else None
+    return {"by_tenth": out, "predicted_over_actual": ratio}
+
+
+def decision_test(season, rows, names, horizon, top_n=TOP_N):
+    """For each prediction date with `horizon` finished gameweeks after it, take each
+    model's top_n players per position by predicted points over those gameweeks and
+    average what they actually scored. `hindsight` is the best top_n, for scale."""
+    preds, actual = {}, {}
+    for r in rows:
+        if r["target"] - r["upto"] <= horizon:
+            key = (r["upto"], r["pid"])
+            preds.setdefault(r["model"], {}).setdefault(key, {})[r["target"]] = r["pred"]
+            actual.setdefault(key, {})[r["target"]] = r["actual"]
+    full = {k for k, v in actual.items() if len(v) == horizon}
+    uptos = sorted({u for u, _ in full})
+    out = {name: {} for name in [*names, "all_regulars", "hindsight"]}
+    for pos in snap.POS.values():
+        totals = {name: [] for name in out}
+        for upto in uptos:
+            keys = [k for k in full if k[0] == upto
+                    and snap.POS[season.players[k[1]]["element_type"]] == pos]
+            if len(keys) < top_n:
+                continue
+            got = {k: sum(actual[k].values()) for k in keys}
+            for name in names:
+                best = sorted(keys, key=lambda k, n=name: (-sum(preds[n][k].values()), k[1]))[:top_n]
+                totals[name].append(sum(got[k] for k in best) / top_n)
+            totals["all_regulars"].append(sum(got.values()) / len(keys))
+            totals["hindsight"].append(sum(sorted(got.values(), reverse=True)[:top_n]) / top_n)
+        for name, values in totals.items():
+            out[name][pos] = round(sum(values) / len(values), 2) if values else None
+    return {"prediction_dates": [f"after GW{u}" for u in uptos], "points_per_player": out}
+
+
+def head_to_head(rows, name, rivals, horizon, rank=True):
+    """In how many predicted gameweeks `name` beat each rival, by RMSE and by rank correlation."""
+    by = {}
+    for r in rows:
+        by.setdefault((r["model"], r["target"] - r["upto"], r["target"]), []).append(r)
+    out = {}
+    for rival in rivals:
+        row = {}
+        for h in range(1, horizon + 1):
+            gws = sorted(t for m, w, t in by if m == name and w == h)
+            rmse_wins = sum(scores(by[(name, h, t)], False)["rmse"] < scores(by[(rival, h, t)], False)["rmse"]
+                            for t in gws)
+            cell = {"rmse_wins": f"{rmse_wins}/{len(gws)}"}
+            if rank:
+                rank_wins = sum((rank_correlation([r["pred"] for r in by[(name, h, t)]],
+                                                  [r["actual"] for r in by[(name, h, t)]]) or 0)
+                                > (rank_correlation([r["pred"] for r in by[(rival, h, t)]],
+                                                    [r["actual"] for r in by[(rival, h, t)]]) or 0)
+                                for t in gws)
+                cell["rank_wins"] = f"{rank_wins}/{len(gws)}"
+            row[str(h)] = cell
+        out[rival] = row
+    return out
+
+
+def ship_test(report, horizon):
+    """The model ships if, at every horizon, it beats both baselines on rank correlation and
+    RMSE and beats everyone_scores_2 on RMSE. Lists every comparison it lost."""
+    def get(name, h):
+        return report[name]["by_weeks_ahead"].get(str(h)) or {}
+
+    def beats(mine, theirs, higher):
+        """A missing value (no order to rank, say) counts as a loss, not a pass."""
+        if mine is None or theirs is None:
+            return mine is not None
+        return mine > theirs if higher else mine < theirs
+
+    lost = []
+    for h in range(1, horizon + 1):
+        mine = get("model", h)
+        if not mine:
+            continue
+        rivals = [(r, "rank_correlation", True) for r in BASELINES] + [(r, "rmse", False) for r in BASELINES]
+        rivals.append(("everyone_scores_2", "rmse", False))
+        for rival, metric, higher in rivals:
+            theirs = get(rival, h).get(metric)
+            if not beats(mine.get(metric), theirs, higher):
+                lost.append(f"{h} ahead: {metric} {mine.get(metric)} vs {rival} {theirs}")
+    return {"passes": not lost, "lost": lost}
+
+
+def backtest(season, models=None, horizon=HORIZON, first_gw=WINDOW + 1):
+    """Every model's prediction for every regular player, scored several ways."""
     models = models or {**MODELS, **REFERENCE}
-    pairs = {name: {} for name in models}  # name -> (weeks ahead, pos, target) -> [(pred, actual)]
+    rows = []
     for upto in season.finished:
         if upto + 1 < first_gw:
             continue
@@ -227,46 +270,43 @@ def backtest(season, models=None, horizon=HORIZON, first_gw=WINDOW + 1):
                 break
             for pid in regulars:
                 actual = season.points(pid, target)
+                played = season.minutes_in(pid, target) >= PLAYED
                 pos = snap.POS[season.players[pid]["element_type"]]
-                for name, model in models.items():
-                    pairs[name].setdefault((target - upto, pos, target), []).append(
-                        (model(season, pid, upto, target), actual))
+                for name, predict in models.items():
+                    rows.append({"model": name, "upto": upto, "target": target, "pid": pid, "pos": pos,
+                                 "pred": predict(season, pid, upto, target), "actual": actual,
+                                 "played_60": played})
 
-    def pooled(name, keep):
-        return [x for key, xs in pairs[name].items() if keep(*key) for x in xs]
-
-    def mean_rank_correlation(name, weeks):
-        per_gw = []
-        for target in sorted({t for w, _, t in pairs[name] if w == weeks}):
-            xs = pooled(name, lambda w, p, t, target=target: w == weeks and t == target)
-            value = rank_correlation([x[0] for x in xs], [x[1] for x in xs])
-            if value is not None:
-                per_gw.append(value)
-        return round(sum(per_gw) / len(per_gw), 3) if per_gw else None
-
-    def mae(xs):
-        return (summarise(xs) or {}).get("mae")
+    def pick(name, **keep):
+        return [r for r in rows if r["model"] == name
+                and all((r["target"] - r["upto"] if k == "weeks" else r[k]) == v for k, v in keep.items())]
 
     report = {}
     for name in models:
-        by_weeks = {}
-        for h in range(1, horizon + 1):
-            row = summarise(pooled(name, lambda w, p, t, h=h: w == h))
-            if row is None:
-                continue
-            if name not in REFERENCE:
-                row["rank_correlation"] = mean_rank_correlation(name, h)
-            by_weeks[str(h)] = row
+        ranked = name not in REFERENCE
+        mine = pick(name)
         report[name] = {
-            "by_weeks_ahead": by_weeks,
-            "next_week_mae_by_position": {p: mae(pooled(name, lambda w, q, t, p=p: w == 1 and q == p))
+            "by_weeks_ahead": {str(h): scores(pick(name, weeks=h), ranked) for h in range(1, horizon + 1)
+                               if pick(name, weeks=h)},
+            "by_weeks_ahead_played_60": {str(h): scores(pick(name, weeks=h, played_60=True), ranked)
+                                         for h in range(1, horizon + 1) if pick(name, weeks=h)},
+            "next_week_mae_by_position": {p: (scores(pick(name, weeks=1, pos=p), False) or {}).get("mae")
                                           for p in snap.POS.values()},
-            "next_week_mae_by_gameweek": {str(gw): mae(pooled(name, lambda w, p, t, gw=gw: w == 1 and t == gw))
+            "next_week_mae_by_gameweek": {str(gw): (scores(pick(name, weeks=1, target=gw), False) or {}).get("mae")
                                           for gw in season.finished if gw >= first_gw},
+            "calibration": calibration(mine),
         }
-    counts = {str(h): len(pooled(next(iter(models)), lambda w, p, t, h=h: w == h))
-              for h in range(1, horizon + 1)}
-    return report, counts
+    counts = {str(h): len(pick(next(iter(models)), weeks=h)) for h in range(1, horizon + 1)}
+    ranked_models = [m for m in models if m not in REFERENCE]
+    extra = {"decision_test": decision_test(season, rows, ranked_models, horizon)}
+    candidates = [m for m in ("model", "heuristic") if m in models]
+    extra["gameweeks_won"] = {
+        m: {**head_to_head(rows, m, [b for b in BASELINES if b in models], horizon),
+            **head_to_head(rows, m, [r for r in REFERENCE if r in models], horizon, rank=False)}
+        for m in candidates}
+    if "model" in models and all(b in models for b in [*BASELINES, *REFERENCE]):
+        extra["ship_test"] = ship_test(report, horizon)
+    return report, counts, extra
 
 
 def load(src, finished):
@@ -288,23 +328,28 @@ def parse_args(argv=None):
     ap.add_argument("--horizon", type=int, default=HORIZON, help="Gameweeks ahead to score (default 5).")
     ap.add_argument("--first-gw", type=int, default=WINDOW + 1,
                     help="First gameweek to predict (default 5, so every model has 4 weeks behind it).")
+    ap.add_argument("--last-gw", type=int, help="Ignore results after this gameweek (to hold some back).")
     return ap.parse_args(argv)
 
 
 def build(args, src):
     boot = src.get("bootstrap-static/")
     fixtures = src.get("fixtures/")
-    finished = [ev["id"] for ev in boot["events"] if ev.get("finished") and ev.get("data_checked", True)]
+    finished = [ev["id"] for ev in boot["events"] if ev.get("finished") and ev.get("data_checked", True)
+                and (args.last_gw is None or ev["id"] <= args.last_gw)]
     if len(finished) < args.first_gw:
         raise SystemExit(f"Only {len(finished)} gameweeks are finished: too few to backtest from "
                          f"GW{args.first_gw}.")
     season = Season(boot, fixtures, load(src, finished))
-    report, counts = backtest(season, horizon=args.horizon, first_gw=args.first_gw)
+    report, counts, extra = backtest(season, horizon=args.horizon, first_gw=args.first_gw)
     return {
         "gameweeks_predicted": f"GW{args.first_gw}-{season.finished[-1]}",
         "predictions_scored": counts,
         "regular_player": f"played in at least {MIN_APPEARANCES} of his club's last {WINDOW} gameweeks",
+        "ship_test": extra.get("ship_test"),
         "models": report,
+        "decision_test": extra["decision_test"],
+        "gameweeks_won": extra["gameweeks_won"],
         "reference": "everyone_scores_2 predicts 2 points a match for every player. It can't tell "
                      "players apart, so a model that doesn't beat it adds nothing. It has no rank "
                      "correlation because it ranks nobody.",
@@ -315,8 +360,14 @@ def build(args, src):
             "2 points, so a model can lower its MAE by predicting less for everyone. RMSE and rank "
             "correlation (did it put the players in the right order that week; 1 is perfect, 0 is "
             "chance) don't reward that.",
+            "by_weeks_ahead_played_60 keeps only players who then played 60+ minutes, so it shows "
+            "how well points were predicted once minutes were right.",
+            "decision_test: average actual points per player, over the next "
+            f"{HORIZON} gameweeks, of each model's top {TOP_N} per position. all_regulars is the "
+            "average regular; hindsight the best possible top 20.",
+            "calibration: predicted_over_actual above 1 means the model runs high.",
             "Injury and suspension flags from past deadlines aren't public, so no model here "
-            "knows a player was ruled out in advance; the snapshot's live ep_next does.",
+            "knows a player was ruled out in advance; the live projections do.",
             "Fixture difficulty for past matches is FPL's current figure, which can differ "
             "slightly from the one shown before the match.",
         ],

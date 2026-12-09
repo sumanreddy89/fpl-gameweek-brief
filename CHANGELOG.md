@@ -8,6 +8,12 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 - `fpl_backtest.py` scores points predictions on gameweeks already played: every regular player's points from earlier gameweeks only, 1 to 5 weeks ahead, by mean absolute error, RMSE, bias and rank correlation. It scores the snapshot's `projected_horizon` heuristic (with form, points per game and minutes rebuilt as they stood at each deadline; the rebuild matches FPL's own figures exactly), two "last 4" averages, and "everyone scores 2" as a floor any model must beat. One request per gameweek (`event/<gw>/live/`), no per-player histories.
 - The shared fetcher can cache live responses on disk and pause between requests (`Source(cache_dir=..., pause=...)`).
 
+**Projections**
+- `fpl_model.py` projects each player's expected points per fixture from expected minutes, xG and xA per 90, clean-sheet chance from club xG for and against, and FPL's scoring rules for saves, goals conceded, defensive contribution, bonus and cards. Rates and club strength are shrunk towards average, and nothing is fitted to results.
+- The snapshot's `projected_horizon` heuristic is replaced by `projection`: points for each of the next five gameweeks (`projection_gameweeks`), their total, expected minutes, how often he plays 60+, and clean-sheet chances for goalkeepers and defenders, scaled for FPL's chance of playing. Candidates are sorted by it. Without past gameweeks it falls back to the heuristic and says so.
+- The backtest adds the model and the tests it has to pass: the actual points of each model's top 20 per position over 5 gameweeks, calibration by tenth of prediction, scores for players who then played 60+ minutes, gameweeks won against each baseline, and a ship test (better rank correlation and RMSE than both baselines at every horizon, and better RMSE than "everyone scores 2"). On GW5–14 the model passed.
+- README: FPL's `ep_next` equals `form` this season, and its club strength fields are empty.
+
 ## v1.4 (1 Dec 2026)
 
 **Transfer checks**
