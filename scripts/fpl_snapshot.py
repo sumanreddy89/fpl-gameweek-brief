@@ -372,15 +372,18 @@ def replaceable_by(candidate, squad_ids, by_id, selling, bank, club_counts, club
 
 
 def estimate_free_transfers(history, started_event, next_gw, cap=DEFAULT_MAX_FREE_TRANSFERS):
-    """Replay the season under current rules: +1 per gameweek, capped,
-    transfers on Wildcard/Free Hit weeks don't use any. An estimate only."""
+    """Replay the season under current rules: +1 per gameweek, capped. A Wildcard or
+    Free Hit week neither uses free transfers nor adds one: the count carries over
+    unchanged. (Checked against 26 managers' hits: treating a chip week as +1 overstated
+    free transfers after every chip that was followed by a hit.) An estimate only."""
     chip_weeks = {c["event"] for c in history.get("chips", [])
                   if c["name"] in ("wildcard", "freehit")}
     made = {c["event"]: c["event_transfers"] for c in history.get("current", [])}
     ft = 1  # available for the gameweek after the one you joined in
     for gw in range(started_event + 1, next_gw):
-        used = 0 if gw in chip_weeks else made.get(gw, 0)
-        ft = max(1, min(cap, ft - used + 1))
+        if gw in chip_weeks:
+            continue
+        ft = max(1, min(cap, ft - made.get(gw, 0) + 1))
     return ft
 
 

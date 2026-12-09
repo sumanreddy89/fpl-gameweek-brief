@@ -288,10 +288,28 @@ class FreeTransfers(unittest.TestCase):
         history = {"current": [], "chips": []}
         self.assertEqual(fpl.estimate_free_transfers(history, 1, 20), 5)
 
-    def test_free_hit_week_uses_none(self):
+    def test_a_chip_week_neither_uses_nor_adds_one(self):
+        # 1 at GW2, 2 at GW3; the Free Hit in GW3 keeps it at 2 for GW4; 3 for GW5.
         history = {"current": [{"event": 3, "event_transfers": 9}],
                    "chips": [{"name": "freehit", "event": 3}]}
-        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 4)
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 3)
+
+    def test_a_hit_after_a_free_hit(self):
+        # Invented, shaped like the replay's managers: 2 free at GW3, both used, a Free Hit
+        # in GW4, then two transfers in GW5 that cost 4. Only one was free, as the estimate
+        # says; adding one for the chip week would have said two, and called the hit free.
+        history = {"current": [{"event": 2, "event_transfers": 0}, {"event": 3, "event_transfers": 2},
+                               {"event": 4, "event_transfers": 0},
+                               {"event": 5, "event_transfers": 2, "event_transfers_cost": 4}],
+                   "chips": [{"name": "freehit", "event": 4}]}
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 3), 2)
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 1)
+
+    def test_a_wildcard_week_carries_the_count_over(self):
+        # 3 banked at GW4, Wildcard in GW4: still 3 at GW5, not 4.
+        history = {"current": [], "chips": [{"name": "wildcard", "event": 4}]}
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 4), 3)
+        self.assertEqual(fpl.estimate_free_transfers(history, 1, 5), 3)
 
     def test_hits_floor_at_one(self):
         history = {"current": [{"event": 2, "event_transfers": 5}], "chips": []}

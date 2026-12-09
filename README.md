@@ -140,7 +140,7 @@ The skill uses the open Agent Skills layout: a folder containing a `SKILL.md`. A
 ## Limits
 
 - **Recent transfers aren't visible.** FPL only publishes a squad after each deadline, so transfers made since the last one won't appear. Tell the agent your current 15 players, or share a screenshot of your Pick Team screen.
-- **Free transfers are an estimate,** based on the current rules (+1 each gameweek, a maximum of 5, and none used on Wildcard or Free Hit weeks). Check the number in the app.
+- **Free transfers are an estimate,** based on the current rules: +1 each gameweek and a maximum of 5. A Wildcard or Free Hit week neither uses one nor adds one. Check the number in the app.
 - **Selling prices are an estimate,** worked out from your public transfer log. Check the app if a move is tight on budget.
 - **Some sandboxes block the FPL site.** The skill falls back to a browser tool or to smaller endpoints when that happens. Price alerts and mini-league analysis need the scripts to reach the site.
 - **Price predictions are a guide.** FPL's predictor doesn't guarantee a price change.
