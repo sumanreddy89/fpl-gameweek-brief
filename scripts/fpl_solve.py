@@ -35,7 +35,7 @@ HIT = 4
 ADJUSTMENT = 0.71
 # From the same test; fpl_backtest.py prints what today's data would suggest next to these.
 NOISE_FLOOR = 3.0  # adjusted points: below this the preferred player scored more only 53-62% of the time
-HIT_MARGIN = 4.0  # adjusted points beyond each hit: there a hit paid for itself about 65-73% of the time
+HIT_MARGIN = 5.0  # adjusted points beyond each hit: from there a hit paid for itself at least 65% of the time
 POOL = 30  # incoming players considered per position, by projected points
 BEAM = 60  # plans of k transfers extended to k+1
 FORMATION = {"GK": (1, 1), "DEF": (3, 5), "MID": (2, 5), "FWD": (1, 3)}
@@ -196,23 +196,28 @@ def recommend(plans, free_transfers, cap):
                     "than the best plan with fewer hits).")
 
 
-def roll_then_next(team, pool, free, cap, locked=(), must_buy=()):
-    """What rolling is worth: no transfer now, then the best plan of up to two free transfers
-    next gameweek (one if only one will be free), scored over the same gameweeks. Prices and
-    projections are taken as they are today. Returns None if there's no next gameweek in the
-    horizon or the free transfers are unknown."""
-    if team.weeks < 2 or free is None:
+def then_next(team, pool, outs, ins, free_then, hits=0, locked=(), must_buy=()):
+    """A plan now (outs -> ins; none at all to roll), then the best plan of up to two free
+    transfers next gameweek, scored over the same gameweeks against doing nothing. Rolling
+    and moving now are compared this way, so each gets the free transfers it leaves for
+    next week. Prices and projections are taken as they are today. Returns None if the
+    horizon has no next gameweek or the free transfers are unknown."""
+    if team.weeks < 2 or free_then is None:
         return None
-    next_free = min(cap, free + 1)
-    later = Team(team.squad, team.bank, team.selling, team.players,
+    squad = [p for p in team.squad if p not in outs] + list(ins)
+    spent = sum(team.players[p]["now_cost"] for p in ins) - sum(team.selling[p] for p in outs)
+    selling = {**team.selling, **{p: team.players[p]["now_cost"] for p in ins}}
+    later = Team(squad, team.bank - spent, selling, team.players,
                  {pid: weeks[1:] for pid, weeks in team.points.items()}, team.limits, team.club_limit)
-    found = search(later, pool, min(2, next_free), locked, must_buy)
+    found = search(later, [p for p in pool if p not in squad], min(2, free_then),
+                   set(locked) & set(squad), set(must_buy) - set(squad))
     found[((), ())] = later.base
-    outs, ins = max(found, key=lambda key: (round(sum(found[key]), 6), -len(key[1])))
-    gain = sum(found[(outs, ins)]) - sum(later.base)
-    return {"outs": outs, "ins": ins, "weekly": [team.base[0]] + found[(outs, ins)], "hits": 0,
-            "points_gain": round(gain, 1), "raw_gain": round(gain, 1),
-            "adjusted_gain": round(ADJUSTMENT * gain, 1), "free_next": next_free}
+    next_outs, next_ins = max(found, key=lambda key: (round(sum(found[key]), 6), -len(key[1])))
+    weekly = [team.weekly(squad)[0]] + found[(next_outs, next_ins)]
+    gain = sum(weekly) - sum(team.base)
+    return {"outs": next_outs, "ins": next_ins, "weekly": weekly, "hits": hits,
+            "points_gain": round(gain, 1), "raw_gain": round(gain - HIT * hits, 1),
+            "adjusted_gain": round(ADJUSTMENT * gain - HIT * hits, 1), "free_next": free_then}
 
 
 DRIVERS = ("minutes", "points_per_match", "fixtures")
@@ -386,11 +391,22 @@ def solve(args, src):
             seen.add(row["outs"])
             distinct.append(row)
     choice, why = recommend(distinct, free, cap)
-    waiting = roll_then_next(team, pool, free, cap, locked & set(squad), must_buy)
-    if choice is not None and waiting and waiting["adjusted_gain"] >= distinct[choice]["adjusted_gain"]:
-        why = (f"Roll: rolling now and making the best {len(waiting['ins'])}-transfer plan next gameweek "
-               f"scores {waiting['adjusted_gain']} adjusted, at least the {distinct[choice]['adjusted_gain']} "
-               "of the best plan now, and keeps the choice open until then.")
+    keep = locked & set(squad)
+    waiting = then_next(team, pool, (), (), None if free is None else min(cap, free + 1), 0, keep, must_buy)
+    moving = None
+    if choice is not None:
+        best = distinct[choice]
+        moving = then_next(team, pool, best["outs"], best["ins"],
+                           None if free is None else min(cap, max(free - len(best["ins"]), 0) + 1),
+                           best["hits"], keep, must_buy)
+    # Rolling is the default: move now only if, with next week's free transfers counted on
+    # both sides, moving beats rolling by more than the noise floor. With the most transfers
+    # already banked, rolling wastes one, so that comparison doesn't apply.
+    if (moving and waiting and (free is None or free < cap)
+            and moving["adjusted_gain"] - waiting["adjusted_gain"] < NOISE_FLOOR):
+        why = (f"Roll: moving now and using next week's free transfers scores {moving['adjusted_gain']} "
+               f"adjusted; rolling and using them next week scores {waiting['adjusted_gain']}. That's within "
+               f"the noise floor of {NOISE_FLOOR}, so roll, the default.")
         choice = None
     shown = distinct[:args.plans]
     if choice is not None and choice >= args.plans:
@@ -432,14 +448,33 @@ def solve(args, src):
     if free is not None and free >= cap:
         roll["note"] = f"{cap} transfers are banked, the most allowed: rolling wastes one."
     plans = [describe(r) for r in shown]
-    roll_then = None
-    if waiting:
-        roll_then = describe(waiting)
-        roll_then.pop("free_transfers_next_gw")
-        roll_then.update(made_in_gw=weeks[1], free_transfers_then=waiting["free_next"],
-                         note="Roll now, then these transfers next gameweek, all free. It assumes today's "
-                              "prices and projections, and plans made now get no credit for next "
-                              "week's free transfer, so this row leans towards rolling.")
+
+    def describe_next(row, plan=None):
+        """A two-step row: the plan now (or roll), then next week's free transfers."""
+        if row is None:
+            return None
+        return {"now": "roll" if plan is None else plan,
+                "next_gw": weeks[1], "free_transfers_then": row["free_next"],
+                "next_gw_transfers": [{"out": by_id[a]["web_name"], "in": by_id[b]["web_name"],
+                                       "projected_out": project(a)["total"], "projected_in": project(b)["total"]}
+                                      for pos in snap.POS.values()
+                                      for a, b in zip([p for p in row["outs"] if team.pos(p) == pos],
+                                                      [p for p in row["ins"] if team.pos(p) == pos])],
+                "xi_points_by_gw": [round(x, 1) for x in row["weekly"]], "hits": row["hits"],
+                "points_gain": row["points_gain"], "raw_gain": row["raw_gain"],
+                "adjusted_gain": row["adjusted_gain"]}
+
+    best_index = None
+    if moving is not None:
+        if best not in shown:
+            shown.append(best)
+            plans.append(describe(best))
+        best_index = shown.index(best) + 1
+    two_step = {"roll_then_next_gw": describe_next(waiting),
+                "plan_then_next_gw": describe_next(moving, best_index),
+                "note": "Each row is a choice now followed by the best free transfers next gameweek, over "
+                        "the same gameweeks, so rolling gets credit for the extra free transfer and moving "
+                        "for the one it leaves. Both assume today's prices and projections."}
     recommended = "roll" if choice is None else shown.index(distinct[choice]) + 1
     return {
         "team_id": args.team_id,
@@ -449,7 +484,7 @@ def solve(args, src):
         "squad_source": snapshot.get("squad_source"),
         "recommendation": {"plan": recommended, "why": why},
         "roll": roll,
-        "roll_then_next_gw": roll_then,
+        "two_step": two_step,
         "plans": plans,
         "plans_considered": len(found),
         "locked": [by_id[p]["web_name"] for p in sorted(locked)] or None,
@@ -460,8 +495,8 @@ def solve(args, src):
                        "source": "fpl_backtest.py pair_test: what a projected gain was worth in past gameweeks."},
         "warnings": warnings or None,
         "key": ("Plans are transfers made now, scored by the best valid XI each gameweek over the horizon, "
-                "without a captain. roll_then_next_gw is what rolling is worth: no transfer now and the "
-                "best free transfers next gameweek, over the same gameweeks. points_gain is projected "
+                "without a captain. two_step compares rolling with the best plan fairly: each followed by "
+                "the best free transfers next gameweek, over the same gameweeks. points_gain is projected "
                 "XI points over doing nothing; raw_gain takes off "
                 "4 per hit; adjusted_gain scales points_gain by the adjustment factor first, because "
                 "projected gains have run high. recommendation.plan is 'roll' or a plan number. These "
