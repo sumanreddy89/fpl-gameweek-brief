@@ -13,6 +13,11 @@ Cause: three point totals for the same gameweek, all after hits.
 - followed: the brief's recorded call, applied to last week's squad.
 advice_value = followed - did_nothing. execution_gap = actual - followed.
 
+Transfers over several weeks: the advice value credits a transfer only in its own week.
+Each row also lists every recorded transfer for that gameweek with points for the player
+in and the player out over the next 3 and 5 gameweeks finished so far (from the transfer's
+week), and whether the manager made it. The summary totals them for calls made and skipped.
+
 Calls come from --call lines and --calls-file, as for fpl_scorecard.py. This script
 stores nothing: whatever keeps the calls can keep the rows too. With --summary it
 prints one object instead: rolling percentile, before and after the brief, totals by
@@ -39,6 +44,7 @@ from fpl_scorecard import load_calls
 
 HIT = 4
 ROLLING = 5
+WINDOWS = (3, 5)  # gameweeks a transfer is scored over, from its own week
 MIN_WEEKS = 6  # weeks on each side before a before-and-after difference may be called
 MIN_FORMATION = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
 CHIP_NAMES = {**snap.CHIP_NAMES, "none": "no chip"}
@@ -49,6 +55,9 @@ CAVEATS = [
     "own, so it is not the advice value. The advice value needs the recorded calls.",
     "A before-and-after gap is only called when each side has at least "
     f"{MIN_WEEKS} gameweeks and the gap is more than two standard errors.",
+    "Transfers over several weeks count the player in and the player out whether or not "
+    "they started, before hits, and even if one of them was later sold. A recent call has "
+    "fewer weeks played than its window: see each total's complete count.",
 ]
 
 
@@ -233,6 +242,57 @@ def execution(call, followed, chip, actual, actual_chip, by_id):
     return out
 
 
+# --- transfers over several weeks --------------------------------------------
+
+def transfer_windows(call, squad, owned_after, finals, live_points, by_id, pos):
+    """Each recorded transfer in `call`, scored over WINDOWS gameweeks from its own week:
+    points for the player in and out, the net, and whether the manager made it (the player
+    in owned at the deadline and the player out not). `squad` is the squad the call was
+    made for, or None when there's none (the players are then looked up among everyone);
+    `owned_after` the manager's squad at that deadline, or None."""
+    out = []
+    if call.get("chip") in ("wildcard", "freehit"):
+        return out  # a whole new squad: no one-for-one transfers to follow
+    for out_name, in_name in call.get("transfers") or []:
+        move = {"out": out_name, "in": in_name}
+        try:
+            o = resolve(out_name, squad or list(by_id), by_id)
+            i = resolve(in_name, [e for e in by_id if e not in (squad or [o]) and pos[e] == pos[o]], by_id)
+        except Missing as e:
+            move["missing"] = str(e)
+            out.append(move)
+            continue
+        move["made"] = None if owned_after is None else (i in owned_after and o not in owned_after)
+        for n in WINDOWS:
+            weeks = [g for g in range(call["gw"], call["gw"] + n) if g in finals]
+            in_pts = sum(live_points(g).get(i, 0) for g in weeks)
+            out_pts = sum(live_points(g).get(o, 0) for g in weeks)
+            move[f"next_{n}"] = {
+                "gameweeks": f"GW{weeks[0]}-{weeks[-1]}" if weeks else None, "played": len(weeks),
+                "in_points": in_pts, "out_points": out_pts, "net": in_pts - out_pts}
+        out.append(move)
+    return out
+
+
+def transfer_totals(rows):
+    """Season totals of the transfer windows, for calls made and calls skipped."""
+    moves = [m for r in rows for m in r.get("transfer_windows") or [] if "missing" not in m]
+    if not moves:
+        return None
+    out = {}
+    for label, made in (("made", True), ("skipped", False), ("made_unknown", None)):
+        group = [m for m in moves if m["made"] is made]
+        if not group and made is None:
+            continue
+        entry = {"calls": len(group)}
+        for n in WINDOWS:
+            entry[f"net_{n}"] = sum(m[f"next_{n}"]["net"] for m in group)
+            entry[f"complete_{n}"] = sum(m[f"next_{n}"]["played"] == n for m in group)
+        out[label] = entry
+    out["not_scored"] = sum(1 for r in rows for m in r.get("transfer_windows") or [] if "missing" in m)
+    return out
+
+
 # --- the season -------------------------------------------------------------
 
 def top_averages(files, texts):
@@ -273,6 +333,18 @@ def season(src, team_id, calls, tops, now):
     for c in calls:
         by_gw[c["gw"]] = c  # a later line for the same gameweek wins, as with --record
     picks = {}
+    lives = {}
+
+    def live_points(gw):
+        if gw not in lives:
+            lives[gw] = {e["id"]: e["stats"] for e in src.get(f"event/{gw}/live/")["elements"]}
+        return {pid: s.get("total_points", 0) for pid, s in lives[gw].items()}
+
+    def base_week(gw):
+        base_gw = gw - 1
+        while base_gw in fh:
+            base_gw -= 1
+        return base_gw
 
     def picks_for(gw):
         if gw not in picks:
@@ -317,12 +389,11 @@ def season(src, team_id, calls, tops, now):
         if not final:
             row["missing"].append("cause: the gameweek isn't finished")
             continue
-        base_gw = gw - 1
-        while base_gw in fh:
-            base_gw -= 1
+        base_gw = base_week(gw)
         base = picks_for(base_gw) if base_gw >= started else None
         actual = picks_for(gw)
-        stats = {e["id"]: e["stats"] for e in src.get(f"event/{gw}/live/")["elements"]}
+        live_points(gw)
+        stats = lives[gw]
         if actual:
             replayed = score(actual["picks"], actual.get("active_chip"), stats, pos)
             if replayed != h["points"]:
@@ -348,7 +419,16 @@ def season(src, team_id, calls, tops, now):
                    execution_gap=net - followed, decisions=steps, called_hits=hits)
         if actual:
             row["execution"] = execution(call, lineup, chip, actual["picks"], actual.get("active_chip"), by_id)
+    finals = {r["gw"] for r in rows if r["status"] == "final"}
     for row in rows:
+        call = by_gw.get(row["gw"])
+        if call and call.get("transfers"):
+            base_gw = base_week(row["gw"])
+            base = picks_for(base_gw) if base_gw >= started else None
+            squad = [p["element"] for p in base["picks"]] if base else None
+            after = picks_for(row["gw"])
+            owned = {p["element"] for p in after["picks"]} if after else None
+            row["transfer_windows"] = transfer_windows(call, squad, owned, finals, live_points, by_id, pos) or None
         row["missing"] = row["missing"] or None
     return rows
 
@@ -430,6 +510,7 @@ def summarise(rows, since):
         "execution_gap": {"n": len(scored), "total": sum(r["execution_gap"] for r in scored),
                           "per_gw": per_gw(scored, "execution_gap")} if scored else None,
         "by_decision": by_type or None,
+        "transfers_over_weeks": transfer_totals(rows),
         "versions": versions or None,
         "followed_missing": [r["gw"] for r in final if r["followed"] is None] or None,
         "caveats": CAVEATS,

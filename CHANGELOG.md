@@ -8,6 +8,9 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 - **Default captain.** The snapshot names `captain_default`: the reliable starter the season rates highest (available, a game this gameweek, 70% or more of the season's minutes, then the most points per game; last week's points and form don't count). The brief moves the armband to someone else only when that case is rated strong and the reason is named in `over_default`; otherwise the other player is shown as the alternative. The renderer's rule check flags a captain other than the default below strong, or without a reason. In GW14 and GW15 the brief captained Barnes on a lean (2 and 3 points) over Haaland (6 both times), and the points backtest found one week's points among starters close to chance.
 - `docs/METHOD-LOG.md`: one row per change to how the brief decides, with the evidence and what would reverse it.
 
+**Is the brief working?**
+- **Transfers over several weeks.** The advice value credits a transfer only in the week it's made. `fpl_outcomes.py` now lists each recorded transfer with points for the player in and the player out over the next 3 and 5 gameweeks played so far, and whether the manager made it. `--summary` totals them for calls made and calls skipped (`transfers_over_weeks`). The single-week totals are unchanged, so earlier numbers still compare. No extra requests: it uses the live data the script already reads.
+
 ## v1.5.1 (9 Dec 2026)
 
 **Docs**

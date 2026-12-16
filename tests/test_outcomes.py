@@ -258,6 +258,51 @@ class Summary(unittest.TestCase):
         self.assertTrue(oc.compare(side, dict(side, n=5, mean_vs_average=6.0))[1].startswith("Too few"))
 
 
+class TransfersOverWeeks(unittest.TestCase):
+    """Each recorded transfer scored over 3 and 5 gameweeks, made or skipped."""
+
+    def setUp(self):
+        self.s = Season()
+        self.addCleanup(shutil.rmtree, self.s.dir, True)
+
+    def test_each_transfer_over_the_weeks_played_so_far(self):
+        rows = self.s.run("--call", "GW1 · Captain: Player13 · Transfer: Player11 out, Player16 in",
+                          "--call", "GW3 · Captain: Player13 · Transfer: Player15 out, Player17 in")
+        # GW1: called, but the manager made it a week later, so at the GW1 deadline it wasn't made.
+        # Player16 scores 2, 8, 2 in GW1-3 and Player11 2 each week.
+        gw1 = rows[1]["transfer_windows"][0]
+        self.assertFalse(gw1["made"])
+        self.assertEqual(gw1["next_3"], {"gameweeks": "GW1-3", "played": 3, "in_points": 12,
+                                         "out_points": 6, "net": 6})
+        self.assertEqual(gw1["next_5"]["played"], 3)  # GW4 is under way, GW5 not started
+        # GW3: skipped; only GW3 has finished.
+        gw3 = rows[3]["transfer_windows"][0]
+        self.assertEqual((gw3["made"], gw3["next_3"]["gameweeks"], gw3["next_3"]["net"]), (False, "GW3-3", 10))
+
+    def test_made_and_skipped_totals_leave_the_single_week_numbers_alone(self):
+        calls = ["--call", "GW2 · Captain: Player16 · Transfer: Player11 out, Player16 in",
+                 "--call", "GW3 · Captain: Player13 · Transfer: Player15 out, Player17 in; Player7 out, Player18 in"]
+        out = self.s.run("--summary", *calls)
+        weeks = out["transfers_over_weeks"]
+        # GW2's move was made: GW2-3, 8 + 2 against 2 + 2.
+        self.assertEqual(weeks["made"], {"calls": 1, "net_3": 6, "net_5": 6, "complete_3": 0, "complete_5": 0})
+        # GW3's two moves were skipped: 12 - 2 and 2 - 2.
+        self.assertEqual(weeks["skipped"], {"calls": 2, "net_3": 10, "net_5": 10, "complete_3": 0, "complete_5": 0})
+        self.assertEqual(weeks["not_scored"], 0)
+        self.assertNotIn("made_unknown", weeks)
+        # The single-week advice value is what it was: GW2 +4, GW3 +10 - 4 for the hit.
+        self.assertEqual(out["advice_value"]["total"], 4 + 6)
+
+    def test_an_unknown_player_is_listed_not_scored(self):
+        rows = self.s.run("--call", "GW3 · Captain: Player13 · Transfer: Player12 out, Player17 in")
+        self.assertIn("same position", rows[3]["transfer_windows"][0]["missing"])
+        out = self.s.run("--summary", "--call", "GW3 · Captain: Player13 · Transfer: Player12 out, Player17 in")
+        self.assertIsNone(out["transfers_over_weeks"])
+
+    def test_a_roll_has_no_windows(self):
+        self.assertIsNone(self.s.run("--call", "GW3 · Captain: Player13 · Transfer: roll")[3].get("transfer_windows"))
+
+
 class CallLine(unittest.TestCase):
     def test_full_line(self):
         c = sc.parse_call("GW15 · Captain: Haaland · Vice: Salah · Transfer: A out, B in; C out, D in · Hits: 1 · "
