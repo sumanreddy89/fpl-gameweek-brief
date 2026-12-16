@@ -105,10 +105,6 @@ class Render(unittest.TestCase):
         self.assertIn("Reply in a chat with what you want to go with", page)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TrackRecord(unittest.TestCase):
     def test_track_record_shows_calls_and_totals(self):
         card = {"calls": [
@@ -217,3 +213,37 @@ class TransferRules(unittest.TestCase):
         rec = next(line for line in text.splitlines() if line.startswith("**Recommendation:"))
         self.assertIn("roll", rec.lower(), rec)
         self.assertNotIn("Calvert-Lewin → N.Jackson. Fairly strong call", text)
+
+
+class CaptainRule(unittest.TestCase):
+    """A captain other than the snapshot's default needs a strong case with a named reason."""
+
+    def snap(self):
+        s = snap()
+        s["captain_default"] = {"name": "Striker", "points_per_game": 6.4}
+        return s
+
+    def test_default_captain_passes(self):
+        self.assertEqual(rb.check_captain(self.snap(), {"captain": {"name": "striker", "confidence": "lean"}}), [])
+
+    def test_lean_switch_is_flagged(self):
+        problems = rb.check_captain(self.snap(), {"captain": {"name": "Middle", "confidence": "lean",
+                                                              "over_default": "Easier fixture."}})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("rated lean", problems[0])
+        page = rb.render(self.snap(), {"captain": {"name": "Middle", "confidence": "lean"}})
+        self.assertIn("<b>Rule check:</b> Captain Middle over the default, Striker", page)
+
+    def test_strong_switch_needs_a_named_reason(self):
+        brief = {"captain": {"name": "Middle", "confidence": "strong"}}
+        self.assertEqual(len(rb.check_captain(self.snap(), brief)), 1)
+        brief["captain"]["over_default"] = "Two games this gameweek; Striker has one."
+        self.assertEqual(rb.check_captain(self.snap(), brief), [])
+        self.assertIn("Over the default, Striker: Two games", rb.render(self.snap(), brief))
+
+    def test_older_snapshot_without_a_default_is_not_checked(self):
+        self.assertEqual(rb.check_captain(snap(), {"captain": {"name": "Middle", "confidence": "lean"}}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
