@@ -167,6 +167,33 @@ def solver_plan(solve, ins):
     return None, None
 
 
+def check_captain(snap, brief):
+    """The captain rule in SKILL.md: the armband stays on the snapshot's captain_default
+    unless the case for someone else is rated strong and its reason is named (over_default).
+    Returns a list of problems (empty = fine). Older snapshots have no default: no check."""
+    default = (snap.get("captain_default") or {}).get("name")
+    cap = brief.get("captain") or {}
+    name = (cap.get("name") or "").strip()
+    if not default or not name:
+        return []
+    players = Players(snap)
+    if name.lower() == default.lower() or players.get(name) is players.get(default) is not None:
+        return []
+    problems = []
+    if (cap.get("confidence") or "").lower() != "strong":
+        problems.append(f"Captain {name} over the default, {default}, is rated "
+                        f"{cap.get('confidence') or 'without a confidence'}. Keep {default} and show "
+                        f"{name} as the alternative, unless the case is strong.")
+    if not (cap.get("over_default") or "").strip():
+        problems.append(f"Captain {name} isn't the default, {default}: name the reason in over_default.")
+    return problems
+
+
+def check_rules(snap, brief):
+    """Every rule check: transfers, then the captain."""
+    return check_transfers(snap, brief) + check_captain(snap, brief)
+
+
 def render(snap, brief, solve=None, elite=None, outcomes=None):
     players = Players(snap)
     team = snap.get("team") or {}
@@ -213,6 +240,8 @@ def render(snap, brief, solve=None, elite=None, outcomes=None):
         if name:
             a(f'<li><span class="k">{label}</span><span class="v"><b>{esc(name)}</b>'
               + (f'<span class="why">{esc(c.get("why"))}</span>' if c.get("why") else "")
+              + (f'<span class="why">Over the default, {esc((snap.get("captain_default") or {}).get("name"))}: '
+                 f'{esc(c["over_default"])}</span>' if key == "captain" and c.get("over_default") else "")
               + f'</span>{conf_badge(c.get("confidence"))}</li>')
     a("</ol></section>")
 
@@ -421,7 +450,7 @@ def render(snap, brief, solve=None, elite=None, outcomes=None):
     a('<section class="foot" aria-labelledby="h-src"><h2 id="h-src">Confidence and sources</h2>')
     if brief.get("confidence_note"):
         a(f"<p>{esc(brief['confidence_note'])}</p>")
-    for problem in check_transfers(snap, brief):
+    for problem in check_rules(snap, brief):
         a(f'<p class="small"><b>Rule check:</b> {esc(problem)}</p>')
     gaps = list(snap.get("data_gaps") or [])
     if gaps:
@@ -602,7 +631,7 @@ def main(argv=None):
         snap = json.load(f)
     with open(args.brief, encoding="utf-8") as f:
         brief = json.load(f)
-    for problem in check_transfers(snap, brief):
+    for problem in check_rules(snap, brief):
         print("rule check: " + problem, file=sys.stderr)
     extra = []
     for path in (args.solve, args.elite, args.outcomes):

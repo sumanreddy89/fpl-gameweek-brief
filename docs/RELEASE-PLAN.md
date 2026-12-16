@@ -75,6 +75,7 @@ I couldn't see what the v1.4 ZIP held, because it isn't in the repo, so compare 
   - The next run needs the owner's yes: about $7.50 for all four cases without the no-skill comparison, roughly double with it.
 - **The evidence behind the solver's rules is thin.** The replay and policy runs used 15 mid-ranked and 10 top managers over GW5–10. The roll rule is ahead on the mean and behind on the median. The weekly measuring judges it from here, and nothing tunes itself.
 - **`measure` and the stack overlap.** `measure` carries its own copies of the measuring work and the free-transfer fix. Once it merges, rebase the stack onto `main` before PR 1. Expect conflicts in `fpl_outcomes.py`, `fpl_scorecard.py`, `fpl_snapshot.py`, SKILL.md, the changelog and their tests. Keep the stack's versions, which include later fixes such as position-matched transfers in.
+- **v1.6 shipped the captain rule and multi-week transfer scoring on `main` (16 Dec 2026, PRs #26 and #27).** This branch carries the captain rule as its own commit, worded for this branch's SKILL.md (the alternative goes in the captain's reason; a one-week projection counts as a lean). When the stack is rebased onto `main`, expect conflicts in SKILL.md step 3, `render_brief.py`, `fpl_snapshot.py`, `fpl_outcomes.py` and their tests: keep this branch's captain wording, and keep `main`'s `transfer_windows` in `fpl_outcomes.py`. `docs/METHOD-LOG.md` comes from `main`. The SKILL.md body is now about 5,360 tokens (characters ÷ 4), further over the 5k guide.
 
 ## `measure`, before 10 January
 

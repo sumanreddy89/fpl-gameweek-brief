@@ -254,6 +254,38 @@ def player_row(e, teams, fixtures, gws, last_gw, projection=None):
     }
 
 
+RELIABLE_MINUTES_SHARE = 0.7  # of the minutes his club has played: a reliable starter
+
+
+def captain_default(squad, last_gw):
+    """The captain the brief keeps unless it has a strong case to move the armband
+    (SKILL.md step 3). Among squad players who are available (no flag), have a game in the
+    coming gameweek and have played at least RELIABLE_MINUTES_SHARE of the season's minutes,
+    the one with the most points per game; minutes break a tie. Season numbers only: last
+    week's points and form don't enter it. None if no one qualifies."""
+    if not last_gw:
+        return None
+    rows = []
+    for p in squad:
+        next_fixture = (p.get("fixtures") or ["BLANK"])[0]
+        share = (p.get("minutes") or 0) / (90 * last_gw)
+        if p.get("status") != "a" or next_fixture.endswith("BLANK") or share < RELIABLE_MINUTES_SHARE:
+            continue
+        rows.append((p.get("points_per_game") or 0.0, p.get("minutes") or 0, p, share))
+    if not rows:
+        return None
+    rows.sort(key=lambda r: (r[0], r[1]), reverse=True)
+    ppg, _, best, share = rows[0]
+    return {
+        "name": best["name"], "points_per_game": ppg, "minutes_share": round(min(share, 1.0), 2),
+        "next_fixture": best["fixtures"][0],
+        "runners_up": [{"name": p["name"], "points_per_game": g} for g, _, p, _ in rows[1:3]],
+        "rule": (f"Available, a game this gameweek, {RELIABLE_MINUTES_SHARE:.0%}+ of the season's "
+                 "minutes, then the most points per game. Captain someone else only on a strong "
+                 "case, and name it in over_default."),
+    }
+
+
 def _xgi(r):
     """Expected goal involvement for one match, or None if the API didn't send it."""
     if r.get("expected_goal_involvements") not in (None, ""):
@@ -964,6 +996,7 @@ def build_snapshot(args, src):
                                chips_status(boot, history, next_gw), next_gw, final_gw),
         "clubs_at_limit": [teams[t] for t, n in club_counts.items() if n >= club_limit],
         "last_gw_review": last_gw_review,
+        "captain_default": captain_default(squad, last_gw),
         "squad": squad,
         "candidates": candidates,
         "data_gaps": data_gaps or None,
