@@ -528,5 +528,37 @@ class Rows(unittest.TestCase):
         self.assertIsNone(s.run()["squad"][0]["xgi_per_90"])
 
 
+class CaptainDefault(unittest.TestCase):
+    """The default captain: the reliable starter the season rates highest."""
+
+    def row(self, name, ppg, minutes=900, status="a", fixture="GW10: T2 (H) 3"):
+        return {"name": name, "points_per_game": ppg, "minutes": minutes, "status": status,
+                "fixtures": [fixture]}
+
+    def test_highest_points_per_game_among_reliable_starters(self):
+        squad = [self.row("Steady", 6.5), self.row("Hot", 5.0), self.row("Mid", 4.0)]
+        out = fpl.captain_default(squad, last_gw=10)
+        self.assertEqual(out["name"], "Steady")
+        self.assertEqual([r["name"] for r in out["runners_up"]], ["Hot", "Mid"])
+
+    def test_flagged_blank_or_part_time_players_are_skipped(self):
+        squad = [self.row("Injured", 9.0, status="d"), self.row("Blank", 8.5, fixture="GW10: BLANK"),
+                 self.row("Supersub", 8.0, minutes=400), self.row("Starter", 5.0)]
+        self.assertEqual(fpl.captain_default(squad, last_gw=10)["name"], "Starter")
+
+    def test_minutes_break_a_tie(self):
+        squad = [self.row("Fewer", 6.0, minutes=700), self.row("More", 6.0, minutes=880)]
+        self.assertEqual(fpl.captain_default(squad, last_gw=10)["name"], "More")
+
+    def test_none_before_any_gameweek_or_when_no_one_qualifies(self):
+        self.assertIsNone(fpl.captain_default([self.row("A", 5.0)], last_gw=0))
+        self.assertIsNone(fpl.captain_default([self.row("A", 5.0, status="i")], last_gw=10))
+
+    def test_snapshot_carries_the_default(self):
+        s = Scenario()
+        s.elements[13]["points_per_game"] = "7.1"  # Player14, a forward
+        self.assertEqual(s.run()["captain_default"]["name"], "Player14")
+
+
 if __name__ == "__main__":
     unittest.main()
