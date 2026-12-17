@@ -25,7 +25,7 @@ Every run:
 4. If write_brief_today is true, write the brief as SKILL.md describes (snapshot, review, decisions JSON, render_brief.py), publish the page, and send a push with the key picks. If late_brief is true, say at the top that it's a late brief.
 5. Otherwise end the run with one line saying when the next brief is due (brief_window_utc), in my time zone.
 
-Rules: this runs unattended, so don't ask questions; make the reasonable call and note it. Never sign in to FPL or change my team. Never create, update or run scheduled tasks. Write pages with the Write tool, not with heredocs in Bash.
+Rules: this runs unattended, so don't ask questions; make the reasonable call and note it. Never sign in to FPL or change my team; give recommendations only. Never create, update or run scheduled tasks. Write pages with the Write tool, not with heredocs in Bash.
 ```
 
 ## How to tell it ran

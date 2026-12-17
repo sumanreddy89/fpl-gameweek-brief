@@ -4,6 +4,9 @@ What changed, newest first. Releases are tagged; the Claude app gets a change on
 
 ## Unreleased
 
+**Safety**
+- **Recommendations only, even if asked.** SKILL.md no longer allows a change the manager asks for and confirms: the skill never signs in to FPL and never makes transfers, captain changes or chip plays. If asked, it says so and tells the manager to make the change in the FPL app. The brief's closing line now says the same ("I'll check it with you. You make the changes in the FPL app."), and the README, the scheduling prompt, the sample brief and the closing-line eval grader match.
+
 **Is the brief working?**
 - **The default and the alternative captain are recorded.** A call line can now carry `Default:` (the snapshot's `captain_default`) and `Alternative:` (the captain alternative the brief showed). `fpl_scorecard.py` reports each gameweek's points for the captain picked, the default and the alternative, and `summary.captain_vs_default` totals them with the alternative's mean lead and its standard error, for the method log's reversal test. Older lines without the fields still read.
 
