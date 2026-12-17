@@ -94,10 +94,10 @@ python3 scripts/render_brief.py --snapshot /tmp/snap.json --brief /tmp/brief.jso
 
 Leave out `--scorecard` if there were no past calls to score.
 
-**Record this brief's call** after publishing, so later briefs can score it. One line with the gameweek, captain, vice, every transfer (or `roll`), hits, chip, and the XI and bench in order:
+**Record this brief's call** after publishing, so later briefs can score it. One line: gameweek, captain, vice, `captain_default`, the captain alternative shown, every transfer (or `roll`), hits, chip, and the XI and bench in order:
 
 ```bash
-python3 scripts/fpl_scorecard.py --team-id <ID> --calls-file ~/.fpl-brief/calls.txt --record "GW12 · Captain: Haaland · Vice: Salah · Transfer: Gvardiol out, Van Hecke in · Hits: 0 · Chip: none · XI: Raya, Van Hecke, ... · Bench: Kelleher, ..."
+python3 scripts/fpl_scorecard.py --team-id <ID> --calls-file ~/.fpl-brief/calls.txt --record "GW12 · Captain: Haaland · Vice: Salah · Default: Haaland · Alternative: Saka · Transfer: roll · Hits: 0 · Chip: none · XI: Raya, ... · Bench: Kelleher, ..."
 ```
 
 `--record` adds the repo version. Without `--calls-file` it prints the finished line to store. A re-run for the same gameweek replaces its line. Use a file that survives between runs. A scheduled run in a fresh sandbox loses its files, so keep the line somewhere the next run can read (a notes table, for example) and pass those lines back with `--call`.

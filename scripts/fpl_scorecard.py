@@ -5,7 +5,8 @@ Each brief records one line like
     "GW11 · Captain: Haaland · Transfer: Calvert-Lewin out, N.Jackson in"
 This script reads those lines, looks up the real points, and reports for each gameweek:
 - the captain call: his points, the manager's actual captain, and the best-scoring player
-  in the manager's starting XI that week (the hindsight pick);
+  in the manager's starting XI that week (the hindsight pick); from v1.6.1 lines, also the
+  points of the default captain and of the alternative the brief showed;
 - the transfer call: points for the player bought and the player sold over that gameweek
   and the next two that have been played, and whether the manager made the move.
 
@@ -28,8 +29,8 @@ from fpl_snapshot import FetchError, Source, find_player
 CALL = re.compile(r"GW\s*(?P<gw>\d+)")
 CAPTAIN = re.compile(r"Captain:\s*(?P<name>[^·(]+?)\s*(?:·|\(|$)")
 TRANSFER = re.compile(r"(?P<out>[^·,:;()]+?)\s+out,\s*(?P<inn>[^·,;()]+?)\s+in\b")
-# Fields added in v1.5. Older lines have none of them and still read.
-FIELD = re.compile(r"(?:^|·)\s*(?P<key>Vice|XI|Bench|Chip|Hits|Version):\s*(?P<value>[^·]*)")
+# Fields added in v1.5 (Default and Alternative in v1.6.1). Older lines lack them and still read.
+FIELD = re.compile(r"(?:^|·)\s*(?P<key>Vice|Default|Alternative|XI|Bench|Chip|Hits|Version):\s*(?P<value>[^·]*)")
 CHIPS = {"bench boost": "bboost", "triple captain": "3xc", "wildcard": "wildcard", "free hit": "freehit"}
 HORIZON = 3  # the transfer gameweek and the next two
 
@@ -37,10 +38,11 @@ HORIZON = 3  # the transfer gameweek and the next two
 def parse_call(text):
     """'GW11 · Captain: X · Transfer: A out, B in (2nd: C out, D in)' -> dict, or None.
 
-    A full call line also carries the vice-captain, the XI and bench in order, the chip,
-    the hits and the repo version:
-    'GW15 · Captain: X · Vice: Y · Transfer: A out, B in; C out, D in · Hits: 1 ·
-     Chip: none · XI: GK, D1, ... · Bench: GK2, S1, S2, S3 · Version: v1.5'
+    A full call line also carries the vice-captain, the default captain (the snapshot's
+    captain_default) and the captain alternative the brief showed, the XI and bench in
+    order, the chip, the hits and the repo version:
+    'GW16 · Captain: X · Vice: Y · Default: X · Alternative: Z · Transfer: A out, B in ·
+     Hits: 0 · Chip: none · XI: GK, D1, ... · Bench: GK2, S1, S2, S3 · Version: v1.6.1'
     Fields the line doesn't have come back as None."""
     m = CALL.search(text or "")
     if not m:
@@ -56,7 +58,9 @@ def parse_call(text):
     chip = fields.get("chip")
     hits = fields.get("hits")
     return {"gw": int(m.group("gw")), "captain": cap.group("name").strip() if cap else None,
-            "transfers": moves, "vice": fields.get("vice") or None, "xi": names("xi"),
+            "transfers": moves, "vice": fields.get("vice") or None,
+            "default": fields.get("default") or None, "alternative": fields.get("alternative") or None,
+            "xi": names("xi"),
             "bench": names("bench"),
             "chip": None if chip is None else CHIPS.get(chip.lower(), "none" if chip.lower() in ("none", "") else chip),
             "hits": int(hits) if hits and hits.isdigit() else None,
@@ -197,6 +201,15 @@ def score(src, team_id, calls, now=None):
             if actual_cap:
                 cap["actual"] = by_id[actual_cap]["web_name"]
                 cap["actual_points"] = pts(actual_cap).get(gw, 0)
+            # The default and the shown alternative, for the method log's reversal test.
+            for key in ("default", "alternative"):
+                if c.get(key):
+                    q = player(c[key])
+                    cap[key] = c[key]
+                    if "error" in q:
+                        cap[f"{key}_error"] = q["error"]
+                    else:
+                        cap[f"{key}_points"] = pts(q["id"]).get(gw, 0)
             if xi:
                 best = max(xi, key=lambda q: pts(q["element"]).get(gw, 0))
                 cap["best_in_xi"] = by_id[best["element"]]["web_name"]
@@ -242,10 +255,34 @@ def score(src, team_id, calls, now=None):
             "transfer_net_points": sum(nets),
             "transfers_scored": len(nets),
             "transfers_that_won": sum(1 for n in nets if n > 0),
+            "captain_vs_default": captain_vs_default(done),
         },
         "note": ("Captain points are single (the armband doubles them). The best player in the XI "
                  "is hindsight, so missing him isn't always a mistake. Transfer points cover the "
-                 f"move's gameweek and the next {HORIZON - 1} that have been played."),
+                 f"move's gameweek and the next {HORIZON - 1} that have been played. captain_vs_default "
+                 "counts finished gameweeks whose line records the default and the alternative; "
+                 "alternative_ahead_by_two_se stays null until there are 10."),
+    }
+
+
+def captain_vs_default(rows):
+    """Totals for the method log's reversal test, over finished gameweeks whose line records
+    the captain, the default and the alternative (v1.6.1 on): points for each, and the
+    alternative minus the default per gameweek with its mean and standard error."""
+    weeks = [(r["gw"], r["captain"]) for r in rows if not r.get("in_progress")
+             and all(f"{k}_points" in (r.get("captain") or {}) for k in ("recommended", "default", "alternative"))]
+    diffs = [c["alternative_points"] - c["default_points"] for _, c in weeks]
+    n = len(diffs)
+    mean = sum(diffs) / n if n else None
+    se = (sum((d - mean) ** 2 for d in diffs) / (n - 1) / n) ** 0.5 if n > 1 else None
+    return {
+        "gameweeks": [gw for gw, _ in weeks],
+        "captain_points": sum(c["recommended_points"] for _, c in weeks),
+        "default_points": sum(c["default_points"] for _, c in weeks),
+        "alternative_points": sum(c["alternative_points"] for _, c in weeks),
+        "alternative_minus_default_mean": None if mean is None else round(mean, 2),
+        "standard_error": None if se is None else round(se, 2),
+        "alternative_ahead_by_two_se": None if se is None or n < 10 else mean > 2 * se,
     }
 
 
