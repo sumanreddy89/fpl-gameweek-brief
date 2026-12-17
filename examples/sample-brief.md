@@ -109,7 +109,7 @@ Midfield is the weakest position in both leagues, and defence is the strongest.
 ## Sources
 - FPL public data, 9 November 2026
 
-Reply with what you want to go with, and I'll help make the changes.
+Reply with what you want to go with, and I'll check it with you. You make the changes in the FPL app.
 
 ---
 

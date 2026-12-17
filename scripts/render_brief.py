@@ -404,7 +404,7 @@ def render(snap, brief, scorecard=None):
             a(f'<li>{label}' + (f' <span class="small">· {esc(s.get("date"))}</span>' if s.get("date") else "") + "</li>")
         a("</ul>")
     a("</section>")
-    a('<p class="end">Reply in a chat with what you want to go with, and I\'ll help make the changes.</p>')
+    a('<p class="end">Reply in a chat with what you want to go with, and I\'ll check it with you. You make the changes in the FPL app.</p>')
     a("</main>")
 
     title = f'{team.get("name") or "FPL"} GW{gw} Brief'

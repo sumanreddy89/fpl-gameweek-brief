@@ -41,7 +41,7 @@ Every brief includes:
 - **An after-deadline note,** when run on a schedule: who you want to score and to blank in each league
 - **A track record of past calls:** how each captain and transfer scored against the real points, plus a weekly check you can run of whether the brief is working (see [Is the brief working?](#is-the-brief-working))
 
-The skill only recommends. It never signs in to FPL or changes your team.
+The skill only recommends. It never signs in to FPL or changes your team, even if you ask: you make every transfer, captain change and chip yourself in the FPL app.
 
 See a [full sample brief](examples/sample-brief.md), built from real FPL data from November 2026.
 

@@ -6,7 +6,7 @@ description: Preps a Fantasy Premier League team before a gameweek deadline, cov
 
 # FPL gameweek brief
 
-Produce a short, sourced brief that helps one manager decide what to do before the next Fantasy Premier League deadline. The brief makes recommendations only. Never sign in to FPL, make transfers, change the captain or play a chip unless the manager asks for that specific change in the conversation and confirms it.
+Produce a short, sourced brief that helps one manager decide what to do before the next Fantasy Premier League deadline. The brief makes recommendations only. Never sign in to FPL, make transfers, change the captain or play a chip, even if the manager asks. If asked, say so and tell them to make the change themselves in the FPL app.
 
 ## Inputs
 
@@ -117,7 +117,7 @@ Keep it short enough to read on a phone. Use these sections, in this order:
 9. Mini-leagues, if the manager is in small private leagues: where rivals have an edge, then the gameweek and position views
 10. Confidence and sources, with dates
 
-Label your confidence honestly. Say which calls are strong and which are close to a coin flip, and name any player you couldn't get data for. End with: "Reply with what you want to go with, and I'll help make the changes."
+Label your confidence honestly. Say which calls are strong and which are close to a coin flip, and name any player you couldn't get data for. End with: "Reply with what you want to go with, and I'll check it with you. You make the changes in the FPL app."
 
 If the environment can publish a page or document, deliver the brief that way. Otherwise reply with it directly.
 
