@@ -2,6 +2,11 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## Unreleased
+
+**Is the brief working?**
+- **The default and the alternative captain are recorded.** A call line can now carry `Default:` (the snapshot's `captain_default`) and `Alternative:` (the captain alternative the brief showed). `fpl_scorecard.py` reports each gameweek's points for the captain picked, the default and the alternative, and `summary.captain_vs_default` totals them with the alternative's mean lead and its standard error, for the method log's reversal test. Older lines without the fields still read.
+
 ## v1.6 (16 Dec 2026)
 
 **How the brief decides**

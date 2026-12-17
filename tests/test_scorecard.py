@@ -64,6 +64,21 @@ class Parse(unittest.TestCase):
         c = sc.parse_call("GW12 · Captain: Salah · Transfer: roll")
         self.assertEqual((c["captain"], c["transfers"]), ("Salah", []))
 
+    def test_reads_the_default_and_the_alternative(self):
+        c = sc.parse_call("GW16 · Captain: Barnes · Vice: Salah · Default: Haaland · Alternative: Saka · "
+                          "Transfer: roll · Hits: 0 · Chip: none · Version: v1.6.1")
+        self.assertEqual((c["captain"], c["vice"], c["default"], c["alternative"]), ("Barnes", "Salah", "Haaland", "Saka"))
+        self.assertEqual((c["transfers"], c["chip"], c["version"]), ([], "none", "v1.6.1"))
+
+    def test_old_lines_without_them_still_read(self):
+        for line in ("GW9 · Captain: Haaland · Transfer: João Pedro out, Jackson in",
+                     "GW11 · Captain: Haaland · Transfer: Calvert-Lewin out, N.Jackson in; Gvardiol out, Van Hecke in · Hits: 0",
+                     "GW15 · Captain: Barnes · Vice: Salah · Transfer: roll · Hits: 0 · Chip: none · Version: v1.5"):
+            c = sc.parse_call(line)
+            self.assertIsNotNone(c["captain"])
+            self.assertIsNone(c["default"])
+            self.assertIsNone(c["alternative"])
+
     def test_line_without_a_gameweek_is_ignored(self):
         self.assertIsNone(sc.parse_call("Captain: Salah"))
 
@@ -145,6 +160,39 @@ class Score(unittest.TestCase):
         self.assertEqual(s["captain_best_possible"], 10 + 3)
         self.assertEqual(s["captain_hits"], 0)
         self.assertEqual((s["transfers_scored"], s["transfers_that_won"]), (1, 0))
+
+    def test_captain_default_and_alternative_points(self):
+        cap = self.run_calls("GW2 · Captain: Captain · Default: Star · Alternative: Bought · Transfer: roll")["calls"][0]["captain"]
+        self.assertEqual((cap["recommended_points"], cap["default_points"], cap["alternative_points"]), (3, 2, 1))
+        self.assertEqual((cap["default"], cap["alternative"]), ("Star", "Bought"))
+
+    def test_old_line_has_no_default_or_alternative_points(self):
+        cap = self.run_calls("GW1 · Captain: Captain · Transfer: roll")["calls"][0]["captain"]
+        self.assertNotIn("default_points", cap)
+        self.assertNotIn("alternative_points", cap)
+
+    def test_unknown_alternative_is_reported_not_scored(self):
+        cap = self.run_calls("GW1 · Captain: Captain · Default: Captain · Alternative: Nobody · Transfer: roll")["calls"][0]["captain"]
+        self.assertEqual(cap["default_points"], 2)
+        self.assertIn("alternative_error", cap)
+        self.assertNotIn("alternative_points", cap)
+
+    def test_reversal_test_totals(self):
+        s = self.run_calls("GW1 · Captain: Captain · Transfer: roll",  # old line: not counted
+                           "GW1 · Captain: Captain · Default: Captain · Alternative: Star · Transfer: roll",
+                           "GW2 · Captain: Star · Default: Captain · Alternative: Bought · Transfer: roll",
+                           "GW3 · Captain: Star · Default: Captain · Alternative: Star · Transfer: roll",  # live: not counted
+                           )["summary"]["captain_vs_default"]
+        self.assertEqual(s["gameweeks"], [1, 2])
+        self.assertEqual((s["captain_points"], s["default_points"], s["alternative_points"]), (2 + 2, 2 + 3, 10 + 1))
+        self.assertEqual(s["alternative_minus_default_mean"], 3.0)  # (8 + -2) / 2
+        self.assertEqual(s["standard_error"], 5.0)
+        self.assertIsNone(s["alternative_ahead_by_two_se"])  # fewer than 10 gameweeks
+
+    def test_reversal_test_is_empty_without_new_lines(self):
+        s = self.run_calls("GW1 · Captain: Captain · Transfer: roll")["summary"]["captain_vs_default"]
+        self.assertEqual(s["gameweeks"], [])
+        self.assertIsNone(s["alternative_minus_default_mean"])
 
 
 if __name__ == "__main__":
