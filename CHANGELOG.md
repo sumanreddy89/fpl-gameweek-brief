@@ -2,7 +2,7 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
-## Unreleased
+## v1.6.1 (17 Dec 2026)
 
 **Safety**
 - **Recommendations only, even if asked.** SKILL.md no longer allows a change the manager asks for and confirms: the skill never signs in to FPL and never makes transfers, captain changes or chip plays. If asked, it says so and tells the manager to make the change in the FPL app. The brief's closing line now says the same ("I'll check it with you. You make the changes in the FPL app."), and the README, the scheduling prompt, the sample brief and the closing-line eval grader match.
