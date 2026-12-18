@@ -19,7 +19,15 @@ The three ways give different features, because the scripts need to run and to r
 2. In Claude, go to **Settings → Capabilities** and turn on **Code execution and file creation**.
 3. Open **Plugins** in Claude's sidebar, click **Add → Upload plugin**, and pick the ZIP. (If your account still shows **Customize**, go to **Customize → Skills**, click **+**, then **Create skill → Upload a skill**.)
 
-To update, download and upload each new release.
+### Updating to a new version
+
+Open the skill in Claude (**Plugins → Skills → fpl-gameweek-brief**), choose **Upload new version** and pick the new release ZIP. Always upload the ZIP, never SKILL.md by itself: uploading the file alone replaces the whole skill and removes its scripts, and the brief then runs without its data.
+
+### Troubleshooting
+
+If Claude can't find `fpl_snapshot.py`, the skill was uploaded without its scripts. Upload the release ZIP again.
+
+### Why the release ZIP
 
 Use `fpl-gameweek-brief.zip` from the [latest release](https://github.com/sumanreddy89/fpl-gameweek-brief/releases/latest) rather than **Code → Download ZIP**: Claude needs the folder inside the ZIP to be named exactly `fpl-gameweek-brief`, and GitHub's own download adds `-main` to it.
 
