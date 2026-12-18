@@ -15,6 +15,8 @@ These steps use the Claude app. For Claude Code, a daily schedule or other agent
 5. **Ask Claude:**
    > Prep my FPL team for the next gameweek. My team ID is 1234567. I'm in London.
 
+**Updating to a new version.** Open the skill in Claude (**Plugins → Skills → fpl-gameweek-brief**), choose **Upload new version** and pick the new release ZIP. Always upload the whole ZIP, never SKILL.md by itself: that removes the scripts ([more](docs/INSTALL.md#updating-to-a-new-version)).
+
 ## Limits
 
 - **Recommendations only.** The skill never signs in to FPL or changes your team, even if you ask. You make every transfer, captain change and chip yourself in the FPL app.
