@@ -57,6 +57,7 @@ class Players:
         self.rows = list(snap.get("squad") or [])
         for group in (snap.get("candidates") or {}).values():
             self.rows += group or []
+        self.rows += snap.get("back_from_injury") or []
 
     def get(self, name):
         n = (name or "").strip().lower()
@@ -67,6 +68,14 @@ class Players:
             if n and n in r.get("name", "").lower():
                 return r
         return None
+
+
+def flag_chip(p):
+    """The snapshot's injury flag (such as '75%: Knee injury ...') as a chip, or ''."""
+    text = (p or {}).get("flag")
+    if not text:
+        return ""
+    return f' <span class="chip poor" title="{esc(text)}">{esc(text.split(":")[0])}</span>'
 
 
 def token(p, name, role, flagged):
@@ -183,7 +192,7 @@ def render(snap, brief, scorecard=None):
     if rolling:
         a(f'<li><span class="k">Transfer</span><span class="v"><b>{esc(brief["roll"])}</b></span>{conf_badge(brief.get("roll_confidence"))}</li>')
     for t in brief.get("transfers") or []:
-        a(f'<li><span class="k">{"Optional" if rolling else "Transfer"}</span><span class="v"><b>{esc(t.get("out"))}</b> <span class="arrow">→</span> <b>{esc(t.get("in"))}</b>'
+        a(f'<li><span class="k">{"Optional" if rolling else "Transfer"}</span><span class="v"><b>{esc(t.get("out"))}</b> <span class="arrow">→</span> <b>{esc(t.get("in"))}</b>{flag_chip(players.get(t.get("in")))}'
           + (f' <span class="bank">bank £{float(t["bank_after"]):.1f}m after</span>' if t.get("bank_after") is not None else "")
           + f'</span>{conf_badge(t.get("confidence"))}</li>')
     for key, label in (("captain", "Captain"), ("vice", "Vice"), ("captain_alt", "Alt. captain")):
@@ -356,9 +365,10 @@ def render(snap, brief, scorecard=None):
         for t in brief.get("transfers") or []:
             p = players.get(t.get("in"))
             fx = " · ".join("{} {}".format(*fixture_parts(f)) for f in (p or {}).get("fixtures", [])[:4])
-            a(f'<article class="card"><p class="ct"><b>{esc(t.get("out"))}</b> → <b>{esc(t.get("in"))}</b>'
+            a(f'<article class="card"><p class="ct"><b>{esc(t.get("out"))}</b> → <b>{esc(t.get("in"))}</b>{flag_chip(p)}'
               + (f' <span class="chip even">{esc(t["reason"])}</span>' if t.get("reason") else "")
               + (f' <span class="small">£{p["price"]:.1f}m · {esc(p["club"])}</span>' if p else "") + f'{conf_badge(t.get("confidence"))}</p>'
+              + (f'<p class="small">Flag: {esc(p["flag"])}</p>' if p and p.get("flag") else "")
               + (f'<p>{esc(t.get("why"))}</p>' if t.get("why") else "")
               + (f'<p class="small">Next: {esc(fx)}</p>' if fx else "")
               + (f'<p class="small">{esc(t.get("bank_math"))}</p>' if t.get("bank_math") else "") + "</article>")
@@ -379,6 +389,16 @@ def render(snap, brief, scorecard=None):
         a("</ul></section>")
 
     bullets("Squad flags", "h-flags", brief.get("flags"), "flags")
+    back = []
+    listed = {(r.get("name") or "").lower(): r for r in snap.get("back_from_injury") or []}
+    for it in brief.get("back_from_injury") or []:
+        row = listed.get((it.get("name") or "").strip().lower()) or players.get(it.get("name")) or {}
+        sr = row.get("since_return") or {}
+        facts = [row["flag"] if row.get("flag") else "no flag"]
+        if sr.get("used"):
+            facts.append(f'since return: {round(sr["minutes_share"] * 100)}% of minutes, form {sr["form"]}')
+        back.append({"name": it.get("name"), "text": f'({"; ".join(facts)}) {it.get("text") or ""}'.strip()})
+    bullets("Back from injury", "h-back", back, "flags")
     if brief.get("chip") and brief["chip"].get("detail") and not cp:
         bullets("Chips", "h-chips", [brief["chip"]["detail"]])
     bullets("Price watch", "h-price", brief.get("price_watch"))

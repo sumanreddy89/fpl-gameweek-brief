@@ -16,7 +16,7 @@ Produce a short, sourced brief that helps one manager decide what to do before t
 
 ## Step 1: Get the data
 
-Run the bundled script. It reads the public FPL API and prints about 40 KB of JSON with only what the brief needs:
+Run the bundled script. It reads the public FPL API and prints about 75 KB of JSON with only what the brief needs:
 
 ```bash
 python3 scripts/fpl_snapshot.py --team-id <ID>
@@ -35,8 +35,8 @@ Do every calculation in code: hours to the deadline, bank after each transfer, a
 ## Step 2: Check the deadline and team news
 
 - Treat the deadline from the API as fixed. Convert it to the manager's time zone, and note any clock change between now and the deadline.
-- Search for team news on every squad player who is flagged, in poor form or heavily sold, and on every transfer target. Use sources from the last three days: club press conferences, official club sites, and well-known FPL sites such as Fantasy Football Scout or Fantasy Football Hub. Record the date of each source.
-- Put the season and the gameweek in every search (for example `Haaland injury news GW12 2026/27`, or the club and the opponent), and check each result's date. Searches without them return old seasons; if nothing from the last three days turns up, say so rather than using older news.
+- Search for team news on every squad player who is flagged, in poor form or heavily sold, on every transfer target, and on the top 3 in `back_from_injury`. Use sources from the last three days: club press conferences, official club sites, and well-known FPL sites such as Fantasy Football Scout or Fantasy Football Hub. Record the date of each source.
+- Put the season and the gameweek in every search (for example `Haaland injury news GW12 2026/27`, or the club and the opponent), and check each result's date. If nothing from the last three days turns up, say so rather than using older news.
 - For each player the review below marks as blanked or in `poor form`, look for one piece of expert analysis from the last week: a press-conference quote about role or fitness, or an FPL site's analysis (Fantasy Football Hub, Fantasy Football Scout). Use only what's free to read; never work around a paywall or a login. Name the source and date.
 - Tell confirmed facts apart from speculation. A manager's quote is a fact. Reader comments and "rotation risk" chatter are not. Never present speculation as a reason without labelling it.
 
@@ -64,7 +64,8 @@ Start with the last gameweek, then work through the decisions in order.
      2. The outgoing player is in `poor form` on `underlying_last_4` and the next 3–4 fixtures don't help.
      3. The incoming player is clearly better on chances (xGI, minutes, set pieces) over the next 3–4 fixtures, not just on recent points, and the gain is worth more than the flexibility of a banked transfer.
    - Never sell a player whose verdict is `unlucky` on a blank run alone, and never buy one who is `running hot` on returns alone. Candidates carry the same `recent.underlying_last_4` verdict as the squad, so check the incoming player's too.
-   - **Same club.** A candidate's `same_club_in_squad` lists teammates the manager already owns. They share every fixture, so a second attacker from one club adds correlation, not cover. Before recommending one, compare him with the teammate already owned (swapping one for the other is often the better move) and say why both are worth holding; put that sentence in the transfer's `same_club` field. In GW12 and GW13 the brief put Wirtz in twice without mentioning Barcola, already in the squad at the same club. In GW11 the brief sold Calvert-Lewin for N.Jackson, who was running hot, and Calvert-Lewin scored twice that week.
+   - **Same club.** A candidate's `same_club_in_squad` lists teammates the manager already owns. They share every fixture, so a second attacker from one club adds correlation, not cover. Before recommending one, compare him with the teammate already owned (swapping one for the other is often the better move) and say why both are worth holding; put that sentence in the transfer's `same_club` field.
+   - **Back from injury.** `back_from_injury`: players back after 3+ gameweeks on 0 minutes. Show them as a "Back from injury" line with their `flag` (decisions file: `back_from_injury`). Offer one as a transfer only if team news confirms he's fit to start. If `since_return.used`, minutes share and form are since the return: say "since return". Candidates flagged 75% stay in; show the `flag` next to the name.
    - When no move meets the bar, recommend rolling and say what would change that (a press-conference update, a price move). Show the best option anyway, marked as optional. Only if 5 transfers are already banked is an unused one wasted: then say so and use it.
    - A hit (−4) needs a clear case: an injured starter with no cover, or a strong double gameweek.
    - `selling_price` is an estimate, because FPL keeps half of any profit and the script works this out from the public transfer log. If a move is within £0.2m of the budget, tell the manager to check the exact figure in the app.
@@ -123,7 +124,7 @@ If the environment can publish a page or document, deliver the brief that way. O
 
 ## Daily check
 
-`python3 scripts/fpl_daily.py --team-id <ID>` is cheap to run every evening. With `--calls-file <log>` it also skips a brief already written for the gameweek and writes a late brief (`late_brief`) if the evening run was missed; `brief_window_utc` says when a run writes the brief. Setup and a ready-to-paste routine prompt are in `docs/SCHEDULING.md`. `write_brief_today` is true on the last evening at least 6 hours before the deadline. `after_deadline_view_due` is true on the first run after a deadline: run `python3 scripts/fpl_leagues.py --team-id <ID> --after-deadline` and tell the manager who they want to score and to blank in each league. `swing_per_point` is exact, because lineups are locked. `price_alerts` lists only moves the manager can act on before tonight's update: a squad player whose fall would cut their selling price, or a top transfer target about to rise. If there are no alerts and no brief is due, stay silent.
+`python3 scripts/fpl_daily.py --team-id <ID>` is cheap to run every evening. With `--calls-file <log>` it also skips a brief already written for the gameweek and writes a late brief (`late_brief`) if the evening run was missed; `brief_window_utc` says when a run writes the brief. Setup and a ready-to-paste routine prompt are in `docs/SCHEDULING.md`. `write_brief_today` is true (write the brief only then) on the last evening at least 6 hours before the deadline. `after_deadline_view_due` is true on the first run after a deadline: run `python3 scripts/fpl_leagues.py --team-id <ID> --after-deadline` and tell the manager who they want to score and to blank in each league. `price_alerts` lists only moves the manager can act on before tonight's update: a squad player whose fall would cut their selling price, or a top transfer target about to rise. If there are no alerts and no brief is due, stay silent.
 
 ## Limits
 
@@ -133,4 +134,4 @@ If the environment can publish a page or document, deliver the brief that way. O
 
 ## Scheduling (optional)
 
-To get the brief automatically, use one recurring routine that runs once every evening and calls the daily check above. Write the brief only when `write_brief_today` is true, and send the after-deadline note only when `after_deadline_view_due` is true. Don't have a run create the next run: unattended runs stop for approval when they create a task, which can hold up the brief for hours.
+For an automatic brief, use one evening routine that calls the daily check above. Don't have a run create the next run: unattended runs stop for approval when they create a task, which can hold up the brief for hours.

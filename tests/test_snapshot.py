@@ -71,6 +71,7 @@ class Scenario:
         self.transfers = []
         self.picks = {9: picks(SQUAD_IDS)}
         self.summaries = {}
+        self.live = {}  # {gw: {player id: (minutes, points)}}; none written when empty
 
     def write(self):
         boot = {
@@ -88,6 +89,9 @@ class Scenario:
             files[f"entry_{TEAM}_event_{gw}_picks"] = data
         for pid, data in self.summaries.items():
             files[f"element-summary_{pid}"] = data
+        for gw, rows in self.live.items():
+            files[f"event_{gw}_live"] = {"elements": [{"id": pid, "stats": {"minutes": m, "total_points": p}}
+                                                      for pid, (m, p) in rows.items()]}
         for name, data in files.items():
             with open(os.path.join(self.dir, name + ".json"), "w", encoding="utf-8") as f:
                 json.dump(data, f)
@@ -562,3 +566,87 @@ class CaptainDefault(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReturnsFromInjury(unittest.TestCase):
+    """v1.6.2. Regression for GW17 (25 Dec 2026): João Pedro, back from six gameweeks out and
+    flagged 75%, never reached the candidates. Season minutes and form sank his ranking, and
+    any flag dropped him."""
+
+    def scenario(self, weeks):
+        """weeks: {player id: [(minutes, points) for GW2..GW9]}; everyone else plays 90 for 3."""
+        s = Scenario()
+        for gw in range(2, 10):
+            s.fixtures += [{"event": gw, "team_h": h, "team_a": h + 1, "team_h_difficulty": 3,
+                            "team_a_difficulty": 3} for h in (1, 3, 5, 7)]
+        for gw in range(2, 10):
+            s.live[gw] = {e["id"]: (90, 3) for e in s.elements}
+            for pid, rows in weeks.items():
+                s.live[gw][pid] = rows[gw - 2]
+        return s
+
+    BACK = [(90, 6), (90, 6), (0, 0), (0, 0), (0, 0), (0, 0), (90, 8), (90, 8)]  # out GW4-7
+
+    def test_returning_player_now_ranks_in_the_candidates(self):
+        s = self.scenario({})
+        s.add_candidate(50, 4, 6, minutes=500, form="1.0", points_per_game="7.0")
+        s.add_candidate(51, 4, 6)  # steady, same club: 900 minutes, form 3.0, 3.0 a game
+        for gw in range(2, 10):
+            s.live[gw][51] = (90, 3)
+        before = s.run("--all-prices", "--candidates", "1")["candidates"]["FWD"]
+        self.assertEqual([c["id"] for c in before], [51])  # season figures: he sinks
+        for gw, row in enumerate(self.BACK, 2):
+            s.live[gw][50] = row
+        after = s.run("--all-prices", "--candidates", "1")["candidates"]["FWD"]
+        self.assertEqual([c["id"] for c in after], [50])
+        sr = after[0]["since_return"]
+        self.assertEqual((sr["label"], sr["returned_gw"], sr["missed_gameweeks"], sr["gameweeks"]),
+                         ("since return", 8, 4, 2))
+        self.assertEqual((sr["minutes_share"], sr["form"], sr["used"]), (1.0, 8.0, True))
+
+    def test_75_percent_flag_is_kept_and_shown_50_is_dropped(self):
+        s = self.scenario({})
+        s.add_candidate(52, 4, 6, status="d", chance_of_playing_next_round=75,
+                        news="Knee injury - 75% chance of playing")
+        s.add_candidate(53, 4, 6, status="d", chance_of_playing_next_round=50,
+                        news="Hamstring injury - 50% chance of playing")
+        rows = {c["id"]: c for c in s.run("--all-prices")["candidates"]["FWD"]}
+        self.assertIn(52, rows)
+        self.assertEqual(rows[52]["flag"], "75%: Knee injury - 75% chance of playing")
+        self.assertNotIn(53, rows)
+
+    def test_one_gameweek_back_keeps_the_season_figures(self):
+        s = self.scenario({50: [(90, 6)] * 3 + [(0, 0)] * 4 + [(90, 9)]})
+        s.add_candidate(50, 4, 6, minutes=500, form="1.0", points_per_game="7.0")
+        row = next(c for c in s.run("--all-prices")["candidates"]["FWD"] if c["id"] == 50)
+        self.assertFalse(row["since_return"]["used"])
+        e = next(e for e in s.elements if e["id"] == 50)
+        self.assertEqual(row["projected_horizon"], fpl.projected_points(e, list(range(10, 14)), s.fixtures, 9))
+
+    def test_back_from_injury_list(self):
+        s = self.scenario({50: self.BACK, 54: [(0, 0)] * 7 + [(60, 2)],
+                           55: [(0, 0)] * 3 + [(90, 2)] * 5})  # 55 came back in GW5: too long ago
+        s.add_candidate(50, 4, 6, minutes=500, points_per_game="7.0",
+                        status="d", chance_of_playing_next_round=75, news="Knee injury - 75% chance of playing")
+        s.add_candidate(54, 3, 6, minutes=60, points_per_game="4.0")
+        s.add_candidate(55, 3, 6, minutes=450, points_per_game="9.0")
+        back = s.run()["back_from_injury"]
+        self.assertEqual([r["name"] for r in back], ["Player50", "Player54"])
+        self.assertTrue(back[0]["flag"].startswith("75%"))
+        self.assertEqual(back[1]["since_return"]["returned_gw"], 9)
+        self.assertFalse(back[0]["in_squad"])
+
+    def test_a_blank_gameweek_is_not_a_missed_one(self):
+        e = player(60, 4, 6)
+        fixtures = [{"event": g, "team_h": 6, "team_a": 7, "team_h_difficulty": 3, "team_a_difficulty": 3}
+                    for g in (2, 3, 5, 6)]  # GW4 is a blank for club 6
+        weeks = {2: (0, 0), 3: (0, 0), 4: (0, 0), 5: (90, 5), 6: (90, 5)}
+        self.assertIsNone(fpl.since_return(e, weeks, [2, 3, 4, 5, 6], fixtures))
+        weeks[1] = (0, 0)
+        fixtures.append({"event": 1, "team_h": 6, "team_a": 7, "team_h_difficulty": 3, "team_a_difficulty": 3})
+        self.assertEqual(fpl.since_return(e, weeks, [1, 2, 3, 4, 5, 6], fixtures)["missed_gameweeks"], 3)
+
+    def test_without_live_data_it_says_so(self):
+        out = Scenario().run()
+        self.assertIsNone(out["back_from_injury"])
+        self.assertTrue(any("returns from injury" in g for g in out["data_gaps"]), out["data_gaps"])

@@ -178,20 +178,96 @@ def fixtures_for(team_id, gws, fixtures, teams):
     return out
 
 
-def projected_points(e, gws, fixtures, last_gw):
+def projected_points(e, gws, fixtures, last_gw, since=None):
     """A rough points total across the horizon, for ranking only.
 
     The next gameweek uses FPL's own ep_next. Later gameweeks use the average of
     form and points per game, scaled by share of minutes and fixture difficulty.
-    Blanks score nothing and double gameweeks count both games.
+    Blanks score nothing and double gameweeks count both games. For a player back
+    from injury (`since`, from since_return, when it's used), form and the minutes
+    share come from the games since his return instead of the whole season.
     """
     total = number(e, "ep_next") or 0.0
-    base = ((number(e, "form") or 0.0) + (number(e, "points_per_game") or 0.0)) / 2
-    minutes_share = min(1.0, e["minutes"] / (90 * max(1, last_gw)))
+    form = since["form"] if since and since.get("used") else (number(e, "form") or 0.0)
+    base = (form + (number(e, "points_per_game") or 0.0)) / 2
+    if since and since.get("used"):
+        minutes_share = since["minutes_share"]
+    else:
+        minutes_share = min(1.0, e["minutes"] / (90 * max(1, last_gw)))
     for gw in gws[1:]:
         for _, _, fdr in team_fixtures(e["team"], gw, fixtures):
             total += base * minutes_share * FDR_WEIGHT.get(fdr, 1.0)
     return round(total, 1)
+
+
+# Returns from injury (v1.6.2). The snapshot reads event/<gw>/live/ for this many finished
+# gameweeks: one request each, with every player's minutes and points that week.
+RETURN_LOOKBACK = 8
+MISSED_FOR_RETURN = 3  # gameweeks in a row on 0 minutes (with a game) before a return
+SINCE_RETURN_MIN = 2  # gameweeks since the return before its figures replace the season's
+FLAG_KEEP = 75  # candidates flagged at this chance of playing or higher stay in
+
+
+def gameweek_minutes(src, last_gw, lookback=RETURN_LOOKBACK):
+    """({player id: {gw: (minutes, points)}}, gameweeks read) for the last `lookback`
+    finished gameweeks. A player missing from a week's data has no entry for it."""
+    out, read = {}, []
+    for gw in range(max(1, last_gw - lookback + 1), last_gw + 1):
+        try:
+            live = src.get(f"event/{gw}/live/")
+        except FetchError:
+            continue
+        read.append(gw)
+        for el in live.get("elements") or []:
+            st = el.get("stats") or {}
+            out.setdefault(el["id"], {})[gw] = (st.get("minutes") or 0, st.get("total_points") or 0)
+    return out, read
+
+
+def since_return(e, weeks, read, fixtures):
+    """Minutes share and form since a return from 3+ gameweeks on 0 minutes, or None.
+
+    Only gameweeks his club played count. The latest return is used. `used` is true
+    once SINCE_RETURN_MIN gameweeks have passed since it; before that the season's
+    figures stand (fewer games say too little)."""
+    rows = []
+    for gw in read:
+        games = len(team_fixtures(e["team"], gw, fixtures))
+        if games and gw in weeks:
+            rows.append((gw, games) + weeks[gw])
+    ret, missed, run = None, 0, 0
+    for i, (_gw, _, minutes, _) in enumerate(rows):
+        if minutes > 0:
+            if run >= MISSED_FOR_RETURN:
+                ret, missed = i, run
+            run = 0
+        else:
+            run += 1
+    if ret is None:
+        return None
+    since = rows[ret:]
+    games = sum(r[1] for r in since)
+    return {"label": "since return", "returned_gw": since[0][0], "missed_gameweeks": missed,
+            "gameweeks": len(since), "minutes_share": round(min(1.0, sum(r[2] for r in since) / (90 * games)), 2),
+            "form": round(sum(r[3] for r in since) / len(since), 1), "used": len(since) >= SINCE_RETURN_MIN}
+
+
+def flag(e):
+    """'75%: Knee injury - 75% chance of playing' for a flagged player, else None."""
+    chance = e.get("chance_of_playing_next_round")
+    if e["status"] == "a" and chance in (None, 100):
+        return None
+    head = f"{chance}%" if chance is not None else {"d": "doubtful", "i": "injured", "s": "suspended",
+                                                     "u": "unavailable", "n": "not available"}.get(e["status"], e["status"])
+    return f"{head}: {e['news']}" if e.get("news") else head
+
+
+def candidate_available(e):
+    """Fit enough to consider buying: available, or flagged at FLAG_KEEP% or higher."""
+    chance = e.get("chance_of_playing_next_round")
+    if e["status"] == "a":
+        return chance is None or chance >= FLAG_KEEP
+    return e["status"] == "d" and chance is not None and chance >= FLAG_KEEP
 
 
 def set_pieces(e):
@@ -217,8 +293,8 @@ def price_outlook(e):
             "locked_until": e.get("price_change_locked_until")}
 
 
-def player_row(e, teams, fixtures, gws, last_gw):
-    return {
+def player_row(e, teams, fixtures, gws, last_gw, since=None):
+    row = {
         "id": e["id"],
         "name": e["web_name"],
         "club": teams[e["team"]],
@@ -229,10 +305,11 @@ def player_row(e, teams, fixtures, gws, last_gw):
         "chance_next": e["chance_of_playing_next_round"],
         "news": e["news"] or None,
         "news_added": e.get("news_added") if e["news"] else None,
+        "flag": flag(e),
         "form": float(e["form"]),
         "points_per_game": number(e, "points_per_game"),
         "ep_next": float(e["ep_next"] or 0),
-        "projected_horizon": projected_points(e, gws, fixtures, last_gw),
+        "projected_horizon": projected_points(e, gws, fixtures, last_gw, since),
         "total_points": e["total_points"],
         "minutes": e["minutes"],
         "starts": e.get("starts"),
@@ -248,6 +325,9 @@ def player_row(e, teams, fixtures, gws, last_gw):
         "run_4": fixture_run(e["team"], gws[0], 4, fixtures, 99) if gws else None,
         "run_6": fixture_run(e["team"], gws[0], 6, fixtures, 99) if gws else None,
     }
+    if since:
+        row["since_return"] = since
+    return row
 
 
 RELIABLE_MINUTES_SHARE = 0.7  # of the minutes his club has played: a reliable starter
@@ -660,6 +740,11 @@ def build_snapshot(args, src):
     gws = [g for g in range(next_gw, next_gw + args.horizon) if g <= final_gw]
 
     data_gaps = []
+    weeks, read = gameweek_minutes(src, last_gw) if last_gw >= 1 else ({}, [])
+    if last_gw >= 1 and not read:
+        data_gaps.append("No per-gameweek minutes (event live data), so returns from injury "
+                         "aren't measured: since_return and back_from_injury are missing.")
+    since = {e["id"]: since_return(e, weeks.get(e["id"], {}), read, fixtures) for e in elements} if read else {}
     fh_weeks = free_hit_weeks(history)
     started = entry.get("started_event", 1)
     locked = locked_squad(src, args.team_id, last_gw, fh_weeks) if last_gw >= 1 else None
@@ -743,7 +828,7 @@ def build_snapshot(args, src):
     squad = []
     missing_history = []
     for i, pid in enumerate(order, 1):
-        row = player_row(by_id[pid], teams, fixtures, gws, last_gw)
+        row = player_row(by_id[pid], teams, fixtures, gws, last_gw, since.get(pid))
         row["slot"] = i if not args.squad else None
         row["role"] = ("captain" if pid == captain else
                        "vice" if pid == vice else None)
@@ -795,8 +880,8 @@ def build_snapshot(args, src):
     missing_candidate_history = []
     for pt, label in POS.items():
         pool = [e for e in elements if e["element_type"] == pt and e["id"] not in owned
-                and e["status"] == "a" and e["minutes"] >= args.min_minutes]
-        pool.sort(key=lambda e: projected_points(e, gws, fixtures, last_gw), reverse=True)
+                and candidate_available(e) and e["minutes"] >= args.min_minutes]
+        pool.sort(key=lambda e: projected_points(e, gws, fixtures, last_gw, since.get(e["id"])), reverse=True)
         chosen = []
         for e in pool:
             options = None
@@ -804,7 +889,7 @@ def build_snapshot(args, src):
                 options = replaceable_by(e, order, by_id, selling, bank, club_counts, club_limit)
                 if apply_budget and not options:
                     continue
-            row = player_row(e, teams, fixtures, gws, last_gw)
+            row = player_row(e, teams, fixtures, gws, last_gw, since.get(e["id"]))
             row["can_replace"] = options
             # Teammates already owned: they share every fixture, so a second one adds
             # little cover and a lot of correlation.
@@ -826,6 +911,24 @@ def build_snapshot(args, src):
         data_gaps.append("No recent-match data for candidates: "
                          + ", ".join(missing_candidate_history)
                          + ". Their luck-vs-form verdict is unknown.")
+
+    # Players back from injury: 3+ gameweeks on 0 minutes, then minutes in one of the last two.
+    # Best points per game (per appearance, so when fit) first; the brief checks team news
+    # for the top 3.
+    back = []
+    for e in elements:
+        s = since.get(e["id"])
+        if not s or s["returned_gw"] < last_gw - 1:
+            continue
+        options = None
+        if budget_known and e["id"] not in owned:
+            options = replaceable_by(e, order, by_id, selling, bank, club_counts, club_limit)
+        back.append({"name": e["web_name"], "club": teams[e["team"]],
+                     "pos": POS[e["element_type"]], "price": e["now_cost"] / 10,
+                     "points_per_game": number(e, "points_per_game"), "status": e["status"],
+                     "chance_next": e["chance_of_playing_next_round"], "flag": flag(e),
+                     "in_squad": e["id"] in owned, "can_replace": options, "since_return": s})
+    back.sort(key=lambda r: -(r["points_per_game"] or 0))
 
     if args.bank is not None:
         bank_out = args.bank
@@ -856,6 +959,7 @@ def build_snapshot(args, src):
         "captain_default": captain_default(squad, last_gw),
         "squad": squad,
         "candidates": candidates,
+        "back_from_injury": back[:6] if read else None,
         "data_gaps": data_gaps or None,
         "fdr_key": "Fixture number is FPL difficulty, 1 easy to 5 hard.",
         "projection_key": "projected_horizon is a rough ranking heuristic, not a forecast.",

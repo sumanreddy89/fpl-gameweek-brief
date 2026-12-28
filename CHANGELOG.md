@@ -2,7 +2,15 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
-## Unreleased
+## v1.6.2 (28 Dec 2026)
+
+**How the brief decides**
+- **Players back from injury reach the transfer list.** In GW17 João Pedro, back after six gameweeks out and flagged 75%, never showed up as a target: any flag dropped a candidate, and his season minutes and form sank his ranking. Now:
+  - Candidates flagged 75% stay in, and their flag (`flag`, such as "75%: Knee injury - 75% chance of playing") is shown next to the name on the page. 50% and below are still left out.
+  - For a player who missed 3 or more gameweeks in a row (gameweeks his club played) and has played since, the minutes share and form in the ranking come only from the games since his return, once there are at least 2 of them; before that the season figures stand. The snapshot labels them `since_return` ("since return").
+  - A new `back_from_injury` list: players who played in one of the last two gameweeks after 3 or more on 0 minutes, best points per game (per appearance, so when fit) first, with their flag, the since-return figures and who they could replace. SKILL.md searches team news for the top 3, shows them as a "Back from injury" line, and offers one as a transfer only if team news confirms he's fit to start. The page has a "Back from injury" section.
+  - The snapshot reads `event/<gw>/live/` for the last 8 finished gameweeks for this (8 requests, about 0.5 MB each). If they can't be read, it says so in `data_gaps` and the list is missing.
+- Unchanged: the running-hot and unlucky guards, the captain rule (`captain_default` still uses season minutes) and the chip logic. A long absence for any reason (dropped, suspended) also counts as a return.
 
 **Docs**
 - README: one recommended route to a first brief (Claude app upload) as numbered steps, then short limits and one "More" section. The install-route comparison, mini-league maths and "Is the brief working?" moved to `docs/INSTALL.md`, `docs/MINI-LEAGUES.md` and `docs/IS-THE-BRIEF-WORKING.md`. "Try it in 2 minutes" is now "Get your first brief": no time claim until someone has been timed. "What you get" is folded into the first line; the full list, "What's inside" and the script options moved to `docs/WHATS-INSIDE.md`. The upload step names the new **Plugins → Add → Upload plugin** path, with the older **Customize → Skills** path as a fallback, and the first prompt names a city so the deadline shows in local time.
