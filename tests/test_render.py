@@ -215,6 +215,33 @@ class TransferRules(unittest.TestCase):
         self.assertNotIn("Calvert-Lewin → N.Jackson. Fairly strong call", text)
 
 
+class BackFromInjury(unittest.TestCase):
+    """v1.6.2: a flagged candidate shows his flag, and the back-from-injury line shows the
+    flag and the since-return figures from the snapshot."""
+
+    def snap(self):
+        s = snap()
+        s["candidates"]["FWD"][0].update(flag="75%: Knee injury - 75% chance of playing")
+        s["back_from_injury"] = [{"name": "Newboy", "flag": "75%: Knee injury - 75% chance of playing",
+                                  "since_return": {"used": True, "minutes_share": 0.52, "form": 9.0}}]
+        return s
+
+    def test_flag_shown_next_to_incoming_player(self):
+        page = rb.render(self.snap(), {"transfers": [{"out": "Striker", "in": "Newboy", "reason": "red flag"}]})
+        self.assertIn('<span class="chip poor" title="75%: Knee injury - 75% chance of playing">75%</span>', page)
+        self.assertIn("Flag: 75%: Knee injury", page)
+
+    def test_back_from_injury_line(self):
+        page = rb.render(self.snap(), {"back_from_injury": [{"name": "Newboy", "text": "Trained on Friday."}]})
+        self.assertIn("Back from injury", page)
+        self.assertIn("since return: 52% of minutes, form 9.0", page)
+        self.assertIn("Trained on Friday.", page)
+
+    def test_unflagged_player_has_no_chip(self):
+        page = rb.render(snap(), {"transfers": [{"out": "Striker", "in": "Newboy"}]})
+        self.assertNotIn('chip poor" title=', page)
+
+
 class CaptainRule(unittest.TestCase):
     """A captain other than the snapshot's default needs a strong case with a named reason."""
 
