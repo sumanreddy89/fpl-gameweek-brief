@@ -29,6 +29,7 @@ fpl-gameweek-brief/
 │   └── SCHEDULING.md        # routine setup and a ready-to-paste prompt
 ├── scripts/                 # Python 3, standard library only
 │   ├── fpl_snapshot.py      # pulls and trims the public FPL data
+│   ├── fpl_chips.py         # chip timing, rotation risk and the Free Hit squad
 │   ├── fpl_daily.py         # says if a brief or note is due and flags price moves
 │   ├── fpl_leagues.py       # compares your picks with your mini-leagues
 │   ├── render_brief.py      # turns the agent's decisions into the brief page

@@ -31,6 +31,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+import fpl_chips
+
 BASE = "https://fantasy.premierleague.com/api/"
 POS = {1: "GK", 2: "DEF", 3: "MID", 4: "FWD"}
 CHIP_NAMES = {"wildcard": "Wildcard", "freehit": "Free Hit",
@@ -538,7 +540,7 @@ def fixture_run(team_id, start_gw, n, fixtures, final_gw):
     return {"games": len(fdrs), "avg_fdr": round(sum(fdrs) / len(fdrs), 2) if fdrs else None}
 
 
-def chip_plan(fixtures, teams, by_id, order, xi_ids, chips, next_gw, final_gw):
+def chip_plan(fixtures, teams, by_id, order, xi_ids, chips, next_gw, final_gw, extra=None):
     """Week-by-week facts for timing the remaining chips, up to the last chip deadline.
 
     For each gameweek: blanks and doubles across the league, how many games the squad
@@ -596,6 +598,8 @@ def chip_plan(fixtures, teams, by_id, order, xi_ids, chips, next_gw, final_gw):
             "squad_blanks": [by_id[i]["web_name"] for i in order if count.get(by_id[i]["team"], 0) == 0],
             "squad_doubles": [by_id[i]["web_name"] for i in order if count.get(by_id[i]["team"], 0) > 1],
         })
+        if extra:
+            weeks[-1].update(extra(gw))
     unscheduled = {}
     for f in fixtures:
         if f.get("event") is None:
@@ -745,6 +749,29 @@ def build_snapshot(args, src):
         data_gaps.append("No per-gameweek minutes (event live data), so returns from injury "
                          "aren't measured: since_return and back_from_injury are missing.")
     since = {e["id"]: since_return(e, weeks.get(e["id"], {}), read, fixtures) for e in elements} if read else {}
+    # Congestion and rotation (v1.7.0), from the same live data and the fixtures' kickoff times.
+    live = {gw: src.get(f"event/{gw}/live/") for gw in read}
+    live_stats = {gw: {el["id"]: el.get("stats") or {} for el in live[gw].get("elements") or []} for gw in read}
+    rot = fpl_chips.rotation(live, read, fixtures, fpl_chips.rest_days(fixtures), by_id) if read else {}
+    est = fpl_chips.Estimates(by_id, fixtures, last_gw, next_gw, since, rot, FDR_WEIGHT, number)
+
+    def add_clean_sheet(row, pid):
+        """A goalkeeper's or defender's clean-sheet chance in his next game (v1.7.0)."""
+        if by_id[pid]["element_type"] in (1, 2):
+            cs = [c for c in est.clean_sheet(pid, next_gw) if c is not None]
+            row["clean_sheet_next"] = cs[0] if cs else None
+
+    def running_hot(pid):
+        """Returns well above chances over his last 4 appearances, from the live data."""
+        rows = []
+        for gw in sorted(read, reverse=True):
+            st = live_stats[gw].get(pid) or {}
+            if (st.get("minutes") or 0) > 0:
+                rows.append(st)
+            if len(rows) == 4:
+                break
+        u = underlying(rows, POS[by_id[pid]["element_type"]]) if rows else None
+        return bool(u and (u.get("verdict") or "").startswith("running hot"))
     fh_weeks = free_hit_weeks(history)
     started = entry.get("started_event", 1)
     locked = locked_squad(src, args.team_id, last_gw, fh_weeks) if last_gw >= 1 else None
@@ -829,6 +856,9 @@ def build_snapshot(args, src):
     missing_history = []
     for i, pid in enumerate(order, 1):
         row = player_row(by_id[pid], teams, fixtures, gws, last_gw, since.get(pid))
+        if pid in rot:
+            row["rotation"] = rot[pid]
+        add_clean_sheet(row, pid)
         row["slot"] = i if not args.squad else None
         row["role"] = ("captain" if pid == captain else
                        "vice" if pid == vice else None)
@@ -890,6 +920,9 @@ def build_snapshot(args, src):
                 if apply_budget and not options:
                     continue
             row = player_row(e, teams, fixtures, gws, last_gw, since.get(e["id"]))
+            if e["id"] in rot:
+                row["rotation"] = rot[e["id"]]
+            add_clean_sheet(row, e["id"])
             row["can_replace"] = options
             # Teammates already owned: they share every fixture, so a second one adds
             # little cover and a lot of correlation.
@@ -930,6 +963,33 @@ def build_snapshot(args, src):
                      "in_squad": e["id"] in owned, "can_replace": options, "since_return": s})
     back.sort(key=lambda r: -(r["points_per_game"] or 0))
 
+    # Chips (v1.7.0): timing that avoids rotation risk, and a Free Hit built from scratch.
+    chips = chips_status(boot, history, next_gw)
+    xi_ids = [] if args.squad else order[:11]
+    names = {e["id"]: e["web_name"] for e in elements}
+
+    def week_extra(gw):
+        crowded = sorted({teams[by_id[p]["team"]] for p in order if est.crowded(p, gw)})
+        risks = [f'{names[p]} ({est.risk(p, gw)})' for p in order if est.risk(p, gw) in ("high", "medium")]
+        return {k: v for k, v in (("crowded_clubs", crowded), ("rotation_risks", risks)) if v}
+
+    plan = chip_plan(fixtures, teams, by_id, order, xi_ids, chips, next_gw, final_gw, week_extra)
+    cap = captain_default(squad, last_gw)
+    cap_pid = next((p for p in order if cap and names[p] == cap["name"]), None)
+    timing = (fpl_chips.chip_timing(chips, [w["gw"] for w in plan["weeks"]], order, xi_ids, est, cap_pid,
+                                    next_gw, names) if plan else None)
+    free_hit = None
+    if any(c["chip"] == "Free Hit" and c.get("available") for c in chips or []):
+        if not (budget_known and read):
+            data_gaps.append("Free Hit squad not built: it needs the bank, selling prices and live data.")
+        else:
+            free_hit = fpl_chips.build_free_hit(elements, by_id, order, selling, bank, est, next_gw, club_limit,
+                                                candidate_available, lambda p: p not in owned and running_hot(p))
+            if free_hit:
+                rows = [player_row(by_id[p], teams, fixtures, gws, last_gw, since.get(p)) for p in free_hit.pop("ids")]
+                fh_cap = captain_default(rows, last_gw)
+                free_hit["captain_default"] = fh_cap["name"] if fh_cap else None
+
     if args.bank is not None:
         bank_out = args.bank
     else:
@@ -950,13 +1010,15 @@ def build_snapshot(args, src):
         "free_transfers_estimate": ft_estimate,
         "transfers_since_deadline": sorted(by_id[i]["web_name"] for i in new_ids) or None,
         "hit_cost_already_taken": hit_cost or None,
-        "chips": chips_status(boot, history, next_gw),
+        "chips": chips,
         "blank_double_gws": blank_double(fixtures, teams, gws),
-        "chip_plan": chip_plan(fixtures, teams, by_id, order, [] if args.squad else order[:11],
-                               chips_status(boot, history, next_gw), next_gw, final_gw),
+        "chip_plan": plan,
+        "chip_timing": timing or None,
+        "free_hit": free_hit,
+        "congestion": fpl_chips.congestion(fixtures, teams, now) or None,
         "clubs_at_limit": [teams[t] for t, n in club_counts.items() if n >= club_limit],
         "last_gw_review": last_gw_review,
-        "captain_default": captain_default(squad, last_gw),
+        "captain_default": cap,
         "squad": squad,
         "candidates": candidates,
         "back_from_injury": back[:6] if read else None,

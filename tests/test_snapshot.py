@@ -650,3 +650,34 @@ class ReturnsFromInjury(unittest.TestCase):
         out = Scenario().run()
         self.assertIsNone(out["back_from_injury"])
         self.assertTrue(any("returns from injury" in g for g in out["data_gaps"]), out["data_gaps"])
+
+
+class Chips(unittest.TestCase):
+    """v1.7.0: the snapshot adds chip timing, a Free Hit squad, congestion and rotation."""
+
+    def test_free_hit_expiring_this_week_is_built_and_timed(self):
+        s = ReturnsFromInjury().scenario({})
+        s.fixtures = [dict(f, id=i, kickoff_time=f"2026-{2 if f['event'] < 10 else 3:02d}-{f['event']:02d}T15:00:00Z")
+                      for i, f in enumerate(s.fixtures, 1)]
+        for pid in range(50, 70):  # a pool to build from
+            s.add_candidate(pid, SHAPE[(pid - 50) % 15], 6 if pid < 53 else 1 + pid % 5, cost=45)
+            for gw in range(2, 10):
+                s.live[gw][pid] = (90, 3)
+        s.write()
+        boot_chips = [{"name": "freehit", "start_event": 2, "stop_event": 10}]
+        path = os.path.join(s.dir, "bootstrap-static.json")
+        with open(path, encoding="utf-8") as f:
+            boot = json.load(f)
+        boot["chips"] = boot_chips
+        s.write = lambda: None  # keep the edited bootstrap
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(boot, f)
+        out = s.run()
+        self.assertEqual(out["chip_timing"], [{"chip": "Free Hit", "gw": 10, "expires": True,
+                                               "why": "Expires this gameweek: play it anyway; free_hit picks "
+                                                      "low-risk starters first."}])
+        fh = out["free_hit"]
+        self.assertEqual(len(fh["xi"]) + len(fh["bench"]), 15)
+        self.assertLessEqual(fh["cost"], fh["budget"])
+        self.assertIn("captain_default", fh)
+        self.assertIn("T1", out["congestion"])

@@ -242,6 +242,42 @@ class BackFromInjury(unittest.TestCase):
         self.assertNotIn('chip poor" title=', page)
 
 
+class FreeHitPage(unittest.TestCase):
+    """v1.7.0: in a Free Hit week the page shows the 15 and who's kept, and the captain rule
+    applies to the Free Hit squad's default."""
+
+    def snap(self):
+        s = snap()
+        s["captain_default"] = {"name": "Striker"}
+        row = lambda n, pos, kept, risk=None: {"name": n, "pos": pos, "cost": 5.0, "estimate": 4.2,  # noqa: E731
+                                               "kept": kept, "rotation_risk": risk}
+        s["free_hit"] = {"gameweek": 12, "budget": 99.5, "cost": 99.1, "kept": ["Keeper"],
+                         "xi": [row("Keeper", "GK", True), row("Newboy", "FWD", False, "high")],
+                         "bench": [row("Sub", "GK", False)], "captain_default": "Newboy",
+                         "estimate": {"xi": 60.1, "bench": 10.0, "current_squad_xi": 52.0, "three_swaps_xi": 55.5},
+                         "note": "Estimates, not a forecast."}
+        return s
+
+    def test_clean_sheet_chance_next_to_defenders(self):
+        s = snap()
+        s["squad"][1]["clean_sheet_next"] = 0.34
+        page = rb.render(s, {"xi": ["Keeper", "Back"]})
+        self.assertIn('<small class="fm">CS 34%</small>', page)
+        s["free_hit"] = self.snap()["free_hit"]
+        s["free_hit"]["xi"][0]["clean_sheet"] = 0.41
+        self.assertIn("est. 4.2 · CS 41%", rb.render(s, {"chip": {"call": "Free Hit"}}))
+
+    def test_free_hit_squad_shown_only_when_played(self):
+        brief = {"chip": {"call": "Free Hit this week"}, "captain": {"name": "Newboy", "confidence": "lean"}}
+        page = rb.render(self.snap(), brief)
+        self.assertIn("Free Hit squad", page)
+        self.assertIn('<b>Keeper</b> <span class="small">GK · £5.0m · est. 4.2</span> <span class="chip luck">kept</span>', page)
+        self.assertIn("rotation: high", page)
+        self.assertIn("XI estimate 60.1, against 52.0 for your squad now and 55.5 with three transfers", page)
+        self.assertEqual(rb.check_captain(self.snap(), brief), [])  # Newboy is the Free Hit default
+        self.assertNotIn("Free Hit squad", rb.render(self.snap(), {"chip": {"call": "Hold"}}))
+
+
 class CaptainRule(unittest.TestCase):
     """A captain other than the snapshot's default needs a strong case with a named reason."""
 
