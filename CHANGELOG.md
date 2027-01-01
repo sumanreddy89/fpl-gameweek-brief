@@ -2,6 +2,20 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## v1.7.0 (1 Jan 2027)
+
+For the second-half chips, from GW20. Transfers outside chip weeks are unchanged.
+
+**How the brief decides**
+- **Free Hit builds the whole squad.** The snapshot's `free_hit` is the best one-week 15 from scratch, not a few swaps. The budget is the squad's selling value plus the bank, less £0.5m because selling prices are estimates. Owned players count at their selling price. It keeps 2/5/5/3, at most 3 per club and a valid XI, maximises the XI's one-week estimate and gives the bench a weight of 0.1. Players running hot (returns well above chances over their last 4 appearances) aren't bought. The captain rule applies to the Free Hit squad's own `captain_default`. On the page, a Free Hit week shows the 15, who's kept from the squad, and the XI estimate against the current squad and against three ordinary transfers.
+- **Congestion and rotation risk.**
+  - `congestion`: for each club, days since its last Premier League game, days to its next, and the rest before it, from FPL's kickoff times. FPL lists no cup or European games, so SKILL.md searches the week's fixtures when a club looks crowded and names the source.
+  - Per player, `rotation`: how often he started his club's recent games on 3 or fewer days' rest (the last 8 gameweeks), as low (80%+), medium (50%+) or high, or "not enough data" under 3 such games.
+  - `chip_plan` weeks list the squad's `crowded_clubs` and `rotation_risks`.
+- **Chip timing.** `chip_timing` suggests a week for Bench Boost (the 15's highest one-week total) and Triple Captain (the default captain's best week), leaving out weeks where 2 or more of the 15, or the captain, play on short rest with high rotation risk, and says which weeks it left out and why. Neither takes the window's last week, and they don't share one. A chip that expires this gameweek is played anyway, with rotation-safe picks: the best low-risk captain for Triple Captain, the rotation risks to bench or sell for Bench Boost. A Free Hit in a crowded week picks low-risk starters first, because a short-rest game counts at the player's short-rest start rate.
+- **Goalkeepers and defenders by clean-sheet chance.** In these chip estimates, a goalkeeper or defender is rated mainly by his clean-sheet chance: his club's goals conceded per game (at home or away, as the game is) against the opponent's goals scored per game (at its venue), and a clean sheet is exp(−expected goals against). Points per game isn't used for them; their own xGI per 90 adds attacking returns. Squad and candidate rows carry `clean_sheet_next`, shown as "CS 34%" next to each goalkeeper and defender on the pitch and in the Free Hit squad. Candidate ranking outside chip weeks is unchanged.
+- The helpers are in a new stdlib module, `scripts/fpl_chips.py`. They need no extra requests: they use the fixture list and the live data the snapshot already reads.
+
 ## v1.6.2 (28 Dec 2026)
 
 **How the brief decides**

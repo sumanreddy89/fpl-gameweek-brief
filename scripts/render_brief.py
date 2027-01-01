@@ -87,7 +87,9 @@ def token(p, name, role, flagged):
     flag = '<span class="flagdot" title="Flagged in this brief"></span>' if flagged else ""
     return (f'<div class="tok">{badge}{flag}<span class="shirt">{esc(p.get("club"))}</span>'
             f'<b>{esc(p.get("name"))}</b><small><span class="fdr f{fdr or 0}">{esc(fdr or "–")}</span> {esc(fx)}</small>'
-            + (f'<small class="fm">form {esc(p.get("form"))}</small>' if p.get("form") is not None else "") + '</div>')
+            + (f'<small class="fm">form {esc(p.get("form"))}</small>' if p.get("form") is not None else "")
+            + (f'<small class="fm">CS {round(p["clean_sheet_next"] * 100)}%</small>' if p.get("clean_sheet_next") is not None else "")
+            + '</div>')
 
 
 REASONS = {"red flag", "poor form", "clearly better"}
@@ -126,11 +128,43 @@ def check_transfers(snap, brief):
     return problems
 
 
+def free_hit_week(snap, brief):
+    """The brief plays the Free Hit this gameweek and the snapshot built a squad for it."""
+    return bool(snap.get("free_hit")) and "free hit" in ((brief.get("chip") or {}).get("call") or "").lower()
+
+
+def free_hit_section(snap, brief):
+    """The Free Hit 15 by position, marking the players kept from the squad."""
+    if not free_hit_week(snap, brief):
+        return ""
+    fh = snap["free_hit"]
+    est = fh.get("estimate") or {}
+
+    def item(r):
+        risk = r.get("rotation_risk")
+        return (f'<li><b>{esc(r["name"])}</b> <span class="small">{esc(r["pos"])} · £{r["cost"]:.1f}m · est. {esc(r["estimate"])}'
+                + (f' · CS {round(r["clean_sheet"] * 100)}%' if r.get("clean_sheet") is not None else "") + '</span>'
+                + (' <span class="chip luck">kept</span>' if r.get("kept") else "")
+                + (f' <span class="chip poor">rotation: {esc(risk)}</span>' if risk in ("high", "medium") else "") + "</li>")
+    out = ['<section aria-labelledby="h-fh"><h2 id="h-fh">Free Hit squad <span class="sub">'
+           f'GW{esc(fh.get("gameweek"))}, £{fh["cost"]:.1f}m of £{fh["budget"]:.1f}m</span></h2>',
+           '<ul class="rows">' + "".join(item(r) for r in fh.get("xi") or []) + "</ul>",
+           '<p class="small"><b>Bench:</b> ' + esc(", ".join(r["name"] for r in fh.get("bench") or [])) + "</p>",
+           f'<p class="small">Kept from your squad: {esc(", ".join(fh.get("kept") or []) or "none")}. '
+           f'XI estimate {esc(est.get("xi"))}, against {esc(est.get("current_squad_xi"))} for your squad now'
+           + (f' and {esc(est["three_swaps_xi"])} with three transfers' if est.get("three_swaps_xi") is not None else "")
+           + f'. {esc(fh.get("note"))}</p>', "</section>"]
+    return "".join(out)
+
+
 def check_captain(snap, brief):
     """The captain rule in SKILL.md: the armband stays on the snapshot's captain_default
     unless the case for someone else is rated strong and its reason is named (over_default).
-    Returns a list of problems (empty = fine). Older snapshots have no default: no check."""
+    Returns a list of problems (empty = fine). Older snapshots have no default: no check.
+    In a Free Hit week the same rule applies to the Free Hit squad's default."""
     default = (snap.get("captain_default") or {}).get("name")
+    if free_hit_week(snap, brief):
+        default = snap["free_hit"].get("captain_default") or default
     cap = brief.get("captain") or {}
     name = (cap.get("name") or "").strip()
     if not default or not name:
@@ -388,6 +422,9 @@ def render(snap, brief, scorecard=None):
                 a(f"<li>{esc(it)}</li>")
         a("</ul></section>")
 
+    fh_html = free_hit_section(snap, brief)
+    if fh_html:
+        a(fh_html)
     bullets("Squad flags", "h-flags", brief.get("flags"), "flags")
     back = []
     listed = {(r.get("name") or "").lower(): r for r in snap.get("back_from_injury") or []}
