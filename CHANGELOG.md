@@ -2,6 +2,15 @@
 
 What changed, newest first. Releases are tagged; the Claude app gets a change only when a new release ZIP is uploaded, while Claude Code and scheduled routines get `main` directly.
 
+## v1.7.1 (2 Jan 2027)
+
+**How the brief decides**
+- **Goalkeepers and defenders ranked by clean-sheet chance in ordinary transfers too.** Their `projected_horizon`, which sorts the transfer candidates, is now the same estimate the chip weeks use, summed over the horizon: appearance points plus clean-sheet chance against each opponent (the club's goals conceded per game against the opponent's goals scored per game, home or away), plus attacking returns from xGI per 90, scaled by FPL's chance of playing next gameweek and by the start rate on short rest. Points per game no longer drives it, so a defender with high points per game and hard fixtures now ranks below one with easy fixtures. Midfielders and forwards are unchanged. On the live GW20 snapshot the defender list changes (Bogle first; Elvedi, first before, drops out of the top six) and the captain default and chip plan don't.
+
+**Is the brief working?**
+- **A Free Hit week isn't scored as transfers.** `fpl_scorecard.py` scored any swaps on a `Chip: Free Hit` line over three gameweeks, like normal transfers, though a Free Hit's changes revert after one. They're now scored for the Free Hit's gameweek only (`free_hit: true`), totalled apart in `summary.free_hit_net_points`, and kept out of `transfer_net_points` and `transfers_scored`. A Wildcard's moves still count over three gameweeks. `fpl_outcomes.py` already left Free Hit weeks out of its 3- and 5-gameweek windows (the week itself is in the single-week advice value); a test now holds it there.
+- SKILL.md: in a Free Hit week, the call line records `Transfer: Free Hit (one week) · Chip: Free Hit` in place of the swaps.
+
 ## v1.7.0 (1 Jan 2027)
 
 For the second-half chips, from GW20. Transfers outside chip weeks are unchanged.

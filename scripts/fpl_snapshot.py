@@ -180,7 +180,7 @@ def fixtures_for(team_id, gws, fixtures, teams):
     return out
 
 
-def projected_points(e, gws, fixtures, last_gw, since=None):
+def projected_points(e, gws, fixtures, last_gw, since=None, est=None):
     """A rough points total across the horizon, for ranking only.
 
     The next gameweek uses FPL's own ep_next. Later gameweeks use the average of
@@ -188,7 +188,13 @@ def projected_points(e, gws, fixtures, last_gw, since=None):
     Blanks score nothing and double gameweeks count both games. For a player back
     from injury (`since`, from since_return, when it's used), form and the minutes
     share come from the games since his return instead of the whole season.
+
+    Goalkeepers and defenders (v1.7.1), when `est` (fpl_chips.Estimates) is given: every
+    gameweek of the horizon is his chip-week estimate, rated mainly by clean-sheet chance
+    against each opponent, not points per game, so hard fixtures count against him.
     """
+    if est is not None and e["element_type"] in (1, 2):
+        return round(sum(est.week(e["id"], gw) for gw in gws), 1)
     total = number(e, "ep_next") or 0.0
     form = since["form"] if since and since.get("used") else (number(e, "form") or 0.0)
     base = (form + (number(e, "points_per_game") or 0.0)) / 2
@@ -295,7 +301,7 @@ def price_outlook(e):
             "locked_until": e.get("price_change_locked_until")}
 
 
-def player_row(e, teams, fixtures, gws, last_gw, since=None):
+def player_row(e, teams, fixtures, gws, last_gw, since=None, est=None):
     row = {
         "id": e["id"],
         "name": e["web_name"],
@@ -311,7 +317,7 @@ def player_row(e, teams, fixtures, gws, last_gw, since=None):
         "form": float(e["form"]),
         "points_per_game": number(e, "points_per_game"),
         "ep_next": float(e["ep_next"] or 0),
-        "projected_horizon": projected_points(e, gws, fixtures, last_gw, since),
+        "projected_horizon": projected_points(e, gws, fixtures, last_gw, since, est),
         "total_points": e["total_points"],
         "minutes": e["minutes"],
         "starts": e.get("starts"),
@@ -855,7 +861,7 @@ def build_snapshot(args, src):
     squad = []
     missing_history = []
     for i, pid in enumerate(order, 1):
-        row = player_row(by_id[pid], teams, fixtures, gws, last_gw, since.get(pid))
+        row = player_row(by_id[pid], teams, fixtures, gws, last_gw, since.get(pid), est)
         if pid in rot:
             row["rotation"] = rot[pid]
         add_clean_sheet(row, pid)
@@ -911,7 +917,7 @@ def build_snapshot(args, src):
     for pt, label in POS.items():
         pool = [e for e in elements if e["element_type"] == pt and e["id"] not in owned
                 and candidate_available(e) and e["minutes"] >= args.min_minutes]
-        pool.sort(key=lambda e: projected_points(e, gws, fixtures, last_gw, since.get(e["id"])), reverse=True)
+        pool.sort(key=lambda e: projected_points(e, gws, fixtures, last_gw, since.get(e["id"]), est), reverse=True)
         chosen = []
         for e in pool:
             options = None
@@ -919,7 +925,7 @@ def build_snapshot(args, src):
                 options = replaceable_by(e, order, by_id, selling, bank, club_counts, club_limit)
                 if apply_budget and not options:
                     continue
-            row = player_row(e, teams, fixtures, gws, last_gw, since.get(e["id"]))
+            row = player_row(e, teams, fixtures, gws, last_gw, since.get(e["id"]), est)
             if e["id"] in rot:
                 row["rotation"] = rot[e["id"]]
             add_clean_sheet(row, e["id"])
@@ -986,7 +992,7 @@ def build_snapshot(args, src):
             free_hit = fpl_chips.build_free_hit(elements, by_id, order, selling, bank, est, next_gw, club_limit,
                                                 candidate_available, lambda p: p not in owned and running_hot(p))
             if free_hit:
-                rows = [player_row(by_id[p], teams, fixtures, gws, last_gw, since.get(p)) for p in free_hit.pop("ids")]
+                rows = [player_row(by_id[p], teams, fixtures, gws, last_gw, since.get(p), est) for p in free_hit.pop("ids")]
                 fh_cap = captain_default(rows, last_gw)
                 free_hit["captain_default"] = fh_cap["name"] if fh_cap else None
 

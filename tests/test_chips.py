@@ -234,3 +234,60 @@ class CleanSheets(unittest.TestCase):
         self.assertEqual(est.clean_sheet(1, 21), [1.0])
         self.assertAlmostEqual(est.week(1, 20), 2 + 4 * 0.22)  # not the 9 points a game
         self.assertAlmostEqual(est.week(1, 21), 2 + 4 * 1.0)
+
+
+class CleanSheetsInTransferRanking(unittest.TestCase):
+    """v1.7.1: outside chip weeks too, goalkeepers and defenders are ranked by clean-sheet
+    chance over the horizon, the same estimate the chip weeks use."""
+
+    def played(self, fid, h, a, hs, as_):
+        return dict(fixture(fid, 1, h, a, f"2026-11-{fid:02d}T15:00:00Z"), finished=True,
+                    team_h_score=hs, team_a_score=as_)
+
+    def setUp(self):
+        # Club 2 scores 3 a game away; club 3 scores none away. Club 1 and club 5 both concede
+        # 1 a game at home. Club 1's defender faces club 2 at home twice (hard, difficulty 4);
+        # club 5's faces club 3 at home twice (easy, difficulty 2).
+        fix = []
+        for i in range(3):
+            fix += [self.played(10 * i + 1, 1, 9, 1, 1), self.played(10 * i + 2, 8, 2, 0, 3),
+                    self.played(10 * i + 3, 7, 3, 0, 0), self.played(10 * i + 4, 5, 6, 1, 1)]
+        fix += [fixture(90, 20, 1, 2, "2027-01-10T15:00:00Z", fdr=4), fixture(91, 21, 1, 2, "2027-01-17T15:00:00Z", fdr=4),
+                fixture(92, 20, 5, 3, "2027-01-10T15:00:00Z", fdr=2), fixture(93, 21, 5, 3, "2027-01-17T15:00:00Z", fdr=2)]
+        self.fix = fix
+
+        def player(pid, club, pt, ppg):
+            return {"id": pid, "team": club, "element_type": pt, "minutes": 1710, "form": ppg,
+                    "points_per_game": ppg, "ep_next": ppg, "chance_of_playing_next_round": None,
+                    "expected_goal_involvements_per_90": "0.1"}
+        self.hard = player(1, 1, 2, "7.0")  # high points per game, hard fixtures
+        self.easy = player(2, 5, 2, "4.0")  # lower points per game, easy fixtures
+        self.mid = player(3, 1, 3, "7.0")
+        by_id = {p["id"]: p for p in (self.hard, self.easy, self.mid)}
+        self.est = ch.Estimates(by_id, fix, 19, 20, {}, {}, fpl.FDR_WEIGHT, fpl.number)
+
+    def proj(self, e, est):
+        return fpl.projected_points(e, [20, 21], self.fix, 19, None, est)
+
+    def test_hard_fixtures_outweigh_points_per_game(self):
+        # Before v1.7.1 the points-per-game heuristic put the hard-fixture defender first.
+        self.assertGreater(self.proj(self.hard, None), self.proj(self.easy, None))
+        # Now: club 1 v club 2 is (1 + 3) / 2 = 2 goals against, a 14% clean sheet;
+        # club 5 v club 3 is (1 + 0) / 2 = 0.5, a 61% clean sheet.
+        self.assertEqual(self.est.clean_sheet(1, 20), [0.14])
+        self.assertEqual(self.est.clean_sheet(2, 20), [0.61])
+        self.assertLess(self.proj(self.hard, self.est), self.proj(self.easy, self.est))
+        self.assertAlmostEqual(self.proj(self.easy, self.est), 2 * (2 + 4 * 0.61 + 0.1 * 4.5), places=1)
+
+    def test_same_estimate_as_chip_weeks(self):
+        self.assertEqual(self.proj(self.hard, self.est), round(self.est.week(1, 20) + self.est.week(1, 21), 1))
+
+    def test_midfielders_are_unchanged(self):
+        self.assertEqual(self.proj(self.mid, self.est), self.proj(self.mid, None))
+
+    def test_player_row_carries_it(self):
+        row = fpl.player_row(dict(self.easy, web_name="Easy", now_cost=45, cost_change_event=0, status="a",
+                                  news="", total_points=76, selected_by_percent="3.0",
+                                  transfers_in_event=0, transfers_out_event=0),
+                             {1: "One", 3: "Three", 5: "Five"}, self.fix, [20, 21], 19, None, self.est)
+        self.assertEqual(row["projected_horizon"], self.proj(self.easy, self.est))

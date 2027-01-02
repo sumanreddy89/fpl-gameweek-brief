@@ -153,6 +153,26 @@ class Score(unittest.TestCase):
         self.assertEqual(m["in_points"], 12)  # Twin id 5, 40% owned
         self.assertIn("most-owned", m["note"])
 
+    def test_free_hit_swaps_are_scored_for_their_one_week_only(self):
+        # v1.7.1: a Free Hit's changes revert after one gameweek, so they aren't transfers
+        # over three weeks, and they stay out of the transfer totals.
+        out = self.run_calls("GW1 · Captain: Captain · Transfer: Sold out, Bought in · Chip: Free Hit")
+        m = out["calls"][0]["transfers"][0]
+        self.assertEqual(m["gameweeks"], "GW1-1")
+        self.assertEqual((m["out_points"], m["in_points"], m["net"]), (1, 6, 5))
+        self.assertTrue(m["free_hit"])
+        self.assertEqual((out["summary"]["transfers_scored"], out["summary"]["transfer_net_points"]), (0, 0))
+        self.assertEqual(out["summary"]["free_hit_net_points"], 5)
+
+    def test_free_hit_line_without_swaps_scores_nothing(self):
+        out = self.run_calls("GW1 · Captain: Captain · Transfer: Free Hit (one week) · Chip: Free Hit")
+        self.assertNotIn("transfers", out["calls"][0])
+
+    def test_wildcard_moves_still_count_three_weeks(self):
+        m = self.run_calls("GW2 · Captain: Captain · Transfer: Sold out, Bought in · Chip: Wildcard")["calls"][0]["transfers"][0]
+        self.assertEqual(m["gameweeks"], "GW2-3")
+        self.assertNotIn("free_hit", m)
+
     def test_summary_adds_up(self):
         s = self.run_calls("GW1 · Captain: Captain · Transfer: Sold out, Bought in",
                            "GW2 · Captain: Star · Transfer: roll")["summary"]
