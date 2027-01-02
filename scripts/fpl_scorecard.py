@@ -220,10 +220,15 @@ def score(src, team_id, calls, now=None):
             row["captain"] = cap
 
         moves = []
-        window = [g for g in range(gw, gw + HORIZON) if g <= last_played]
+        # A Free Hit's changes revert after its own gameweek (v1.7.1), so they're scored for
+        # that week only and kept out of the transfer totals; a Wildcard's stay, like transfers.
+        free_hit = c.get("chip") == "freehit"
+        window = [g for g in range(gw, gw + (1 if free_hit else HORIZON)) if g <= last_played]
         for out_name, in_name in c.get("transfers") or []:
             o, i = player(out_name), player(in_name)
             m = {"out": out_name, "in": in_name, "gameweeks": f"GW{window[0]}-{window[-1]}" if window else None}
+            if free_hit:
+                m["free_hit"] = True
             if "error" in o or "error" in i:
                 m["error"] = o.get("error") or i.get("error")
             else:
@@ -243,7 +248,8 @@ def score(src, team_id, calls, now=None):
 
     done = [r for r in rows if r.get("played")]
     caps = [r["captain"] for r in done if "missed_vs_best" in (r.get("captain") or {})]
-    nets = [m["net"] for r in done for m in r.get("transfers", []) if "net" in m]
+    nets = [m["net"] for r in done for m in r.get("transfers", []) if "net" in m and not m.get("free_hit")]
+    fh_nets = [m["net"] for r in done for m in r.get("transfers", []) if "net" in m and m.get("free_hit")]
     return {
         "calls": rows,
         "summary": {
@@ -255,11 +261,13 @@ def score(src, team_id, calls, now=None):
             "transfer_net_points": sum(nets),
             "transfers_scored": len(nets),
             "transfers_that_won": sum(1 for n in nets if n > 0),
+            "free_hit_net_points": sum(fh_nets),
             "captain_vs_default": captain_vs_default(done),
         },
         "note": ("Captain points are single (the armband doubles them). The best player in the XI "
                  "is hindsight, so missing him isn't always a mistake. Transfer points cover the "
-                 f"move's gameweek and the next {HORIZON - 1} that have been played. captain_vs_default "
+                 f"move's gameweek and the next {HORIZON - 1} that have been played; a Free Hit's swaps cover "
+                 "their one gameweek only and are totalled apart (free_hit_net_points). captain_vs_default "
                  "counts finished gameweeks whose line records the default and the alternative; "
                  "alternative_ahead_by_two_se stays null until there are 10."),
     }

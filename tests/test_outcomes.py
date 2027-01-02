@@ -299,6 +299,15 @@ class TransfersOverWeeks(unittest.TestCase):
         out = self.s.run("--summary", "--call", "GW3 · Captain: Player13 · Transfer: Player12 out, Player17 in")
         self.assertIsNone(out["transfers_over_weeks"])
 
+    def test_free_hit_swaps_are_not_scored_over_weeks(self):
+        # A Free Hit's changes revert after one gameweek: its week is in the single-week
+        # advice value, never in the 3- and 5-week transfer windows.
+        line = "GW3 · Captain: Player13 · Transfer: Player15 out, Player17 in · Chip: Free Hit"
+        self.assertIsNone(self.s.run("--call", line)[3].get("transfer_windows"))
+        self.assertIsNone(self.s.run("--summary", "--call", line)["transfers_over_weeks"])
+        self.assertIsNone(self.s.run("--call", "GW3 · Captain: Player13 · Transfer: Free Hit (one week) · "
+                                     "Chip: Free Hit")[3].get("transfer_windows"))
+
     def test_a_roll_has_no_windows(self):
         self.assertIsNone(self.s.run("--call", "GW3 · Captain: Player13 · Transfer: roll")[3].get("transfer_windows"))
 
